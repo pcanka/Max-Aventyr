@@ -77,13 +77,18 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Install Lua runtime
-        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0
+        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0 lua5.1
 
       - name: Verify generated runtime is up to date
         run: python3 build.py --check
 
       - name: Run Lua regression tests
         run: python3 test_logic.py
+
+      - name: Verify Lua 5.1 and network regression scenarios
+        run: |
+          LUA=lua5.1 LUAC=luac5.1 python3 tests/run_solo_tests.py
+          LUA=lua5.1 LUAC=luac5.1 python3 tests/test_stability.py
 
       - name: Build installable ZIP and SHA-256 checksum
         shell: bash

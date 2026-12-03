@@ -4,12 +4,12 @@ An unofficial World of Warcraft Forever addon for a two-character LAN adventure 
 
 Max Äventyr provides a Friday–Sunday campaign tracker, statistics, achievements, dungeon completion confirmation, an in-game Tavern, and original fictional dialogue from the innkeeper **Bromli Hearthbrew** and the troll rogue **Flaskan**.
 
-**Version 1.12.8 · Release candidate.** Offline Lua regression tests pass. Live synchronization, encounter events and compatibility with the actual WoW Forever client still require verification. This is a fan-made addon, not affiliated with or endorsed by Blizzard Entertainment or the Forever server team.
+**Version 1.12.9 · Testing prerelease (not verified in two live clients).** Offline Lua regression tests pass. Live synchronization, encounter events and compatibility with the actual WoW Forever client still require verification. This is a fan-made addon, not affiliated with or endorsed by Blizzard Entertainment or the Forever server team.
 
 ## Installation
 
 1. Close WoW and **back up the `WTF` directory**, especially the character's `SavedVariables/Brotherhood.lua`.
-2. Download **`Brotherhood-v1.12.8.zip`** from the [published v1.12.8 prerelease](../../releases/tag/v1.12.8). Use the ZIP under **Assets**, not GitHub's **Code → Download ZIP** source archive.
+2. Download **`Brotherhood-v1.12.9.zip`** from the [published v1.12.9 prerelease](../../releases/tag/v1.12.9). Use the ZIP under **Assets**, not GitHub's **Code → Download ZIP** source archive.
 3. Extract the archive so `Interface/AddOns/Brotherhood/Core.lua` and `Interface/AddOns/Brotherhood/Brotherhood.toc` exist. Do **not** create an extra nested `Brotherhood` directory.
 4. Enable **Max Äventyr** in the game's AddOns screen; use `/bh` to open the interface. For a first check, enter `/console scriptErrors 1`, then `/reload`, open **Settings → Diagnostics → Solo tests** and check for failures.
 
@@ -37,7 +37,7 @@ Keep the addon folder named **`Brotherhood`**. This internal identifier is prese
 - Flaskan topic-aware dialogue variation, implemented locally without network APIs or AI services
 - Solo diagnostics that simulate communication without sending actual network messages
 
-**Current limitations:** The addon is hard-coded to the named Drazzo/Roffel duo. Its technical addon-message synchronization may still send packets on the PARTY channel in groups larger than two, even though visible party humor is restricted. Real two-client sync, Roffel's identity format and boss events are **not yet live-verified**. The next **planned**, unpublished v1.12.9 release targets version checking, reconnects and more robust synchronization; configurable players are a later idea.
+**Current limitations:** The addon is hard-coded to the named Drazzo/Roffel duo. Its technical addon-message synchronization may still send packets on the PARTY channel in groups larger than two, even though visible party humor is restricted. Real two-client sync, Roffel's identity format and boss events are **not yet live-verified**. The v1.12.9 testing release adds version negotiation, reconnect robustness, improved message pacing and three Max/Roffel-only lines. Configurable players remain a later idea.
 
 The addon does **not** perform protected combat actions or automate movement. Optional chat features should be used responsibly and in accordance with server policies. Public source visibility is not itself a guarantee of official approval.
 
@@ -52,7 +52,7 @@ python3 test_logic.py
 
 The test harness uses the Lua 5.4 shared library. GitHub Actions performs the checks and creates the installable ZIP. A successful CI run does not replace testing inside WoW Forever.
 
-**Release status:** [v1.12.8](../../releases/tag/v1.12.8) is already published as a **prerelease**, not a fully client-verified stable release. See [release notes](docs/RELEASE.md) for the current behavior and limitations.
+**Release status:** [v1.12.9](../../releases/tag/v1.12.9) is a **testing prerelease**, not a fully client-verified stable release. See [release notes](docs/RELEASE.md) for the current behavior and limitations.
 
 **For maintainers:** The private development repository is separate from this public source mirror. Follow the [publishing guide](docs/PUBLISHING.md): review the public Pull Request and pass CI first; only after explicit release approval create a `release/vX.Y.Z` branch from public `main`. GitHub then verifies the version, reruns tests and packages a Release. `Run workflow` on `main` remains a manual fallback.
 

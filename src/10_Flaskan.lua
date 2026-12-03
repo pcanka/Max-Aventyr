@@ -4,6 +4,7 @@ local function flaskDisplayBody(target,line)
  if type(line)~='string' then return line end
  -- Party lines have no automatic addressee: do not prefix either character.
  if target=='Party' then return line end
+ if line=='Men snälla Max - Hur Svårt ska det vara?' or line=='Jag trodde mer om dig' or line=='Tro inte att det du känner nu kommer vara kvar när du kommer hem' then return line end
  if target~='Drazzo' and target~='Roffel' then return line end
  -- An already addressed line must not become "Drazzo, Drazzo, ...".
  if line:sub(1,#target+1)==target..',' or line:sub(1,#target+1)==target..' ' or line:sub(1,#target+1)==target..':' then return line end
@@ -81,6 +82,7 @@ local function flask(kind,manual,target)
  if target=='Party' and not partyChatAllowed() then return end
  if target=='Roffel' and not peerUnit() then return end
  if target~='Party' and kind=='general' then kind=target=='Drazzo' and 'paladin' or 'warrior' end
+ if target=='Roffel' and kind=='death' and math.random(100)<=35 then kind='warriorDeath' end
  local pool=flaskLines[kind]; if not pool then return end
  local n=flaskPick(kind)
  if target=='Drazzo' or target=='Party' then privateLine(target,kind,n) end

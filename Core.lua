@@ -1,4 +1,4 @@
-local VERSION = '1.12.8'
+local VERSION = '1.12.9'
 local missions = {
  {'fri_arathi',1,'Arathi Highlands','10 quests / Stromgarde',100,32},
  {'fri_dalaran',1,'City of Dalaran','Clear dungeon',250,32},
@@ -86,6 +86,9 @@ for _,line in ipairs({"Jag har sett bättre beslutsfattande hos en förvirrad mu
 for _,line in ipairs({"Spirit healern har börjat känna igen era steg.","Det där var en ovanligt snabb väg tillbaka till graven.","Jag tänkte fråga hur det gick, men gravstenen svarade.","Ni borde åtminstone få rabatt på återupplivning.","Det här var mindre dramatik och mer rutin."}) do flaskLines.death[#flaskLines.death+1]=line end
 for _,line in ipairs({"Är ni säkra på att bossen inte gav upp av utmattning?","Ut ur dungeonen kom ni. Hur många genvägar tog ni via väggen?","Ni tog lootet och lämnade allt sunt förnuft kvar hos bossen.","Grattis. Nu börjar den svåra delen: att hitta hem.","Jag hade inte vågat satsa ens ett kopparmynt på den där segern."}) do flaskLines.run[#flaskLines.run+1]=line end
 for _,line in ipairs({"En level till och ändå behövs ingen extra hjärncell.","Statistiken förbättras snabbare än era beslut.","Det är imponerande hur mycket XP misstag kan ge.","Ännu ett steg mot toppen. Samma karta upp och ner.","Grattis till framgången. Den såg ut att ske av misstag."}) do flaskLines.level[#flaskLines.level+1]=line end
+-- Three exact Max/Roffel-only lines. Keep legacy indices unchanged.
+flaskLines.warriorDeath={"Men snälla Max - Hur Svårt ska det vara?","Jag trodde mer om dig"}
+flaskLines.warrior[#flaskLines.warrior+1]="Tro inte att det du känner nu kommer vara kvar när du kommer hem"
 local flaskBags, flaskLast = {}, {}
 local flaskElapsed, flaskNext, flaskCooldown = 0, math.random(720,1500), 0
 local solo
@@ -139,14 +142,53 @@ local function senderClass(sender)
  if senderMatchesUnit(sender,u) then local _,cl=identity(u); return cl end
 end
 local receivedHost=false
+local syncVersionOK,syncPeerVersion,syncWarned=false,nil,false
 local log={}
 local function trace(t) log[#log+1]=t; if #log>80 then table.remove(log,1) end end
 local function active() return db and db.active and not db.localPause and (flaskHost() or (identity('player')=='Roffel' and receivedHost and peerUnit() and (solo or IsInGroup()))) end
+-- Addon-message budget. The server gives each prefix a burst of 10 messages and
+-- regains 1 per second; a send over budget fails with AddonMessageThrottle and
+-- the message is lost (warcraft.wiki.gg: C_ChatInfo.SendAddonMessage). The
+-- addon keeps the same budget: a message within it goes out at once, as before;
+-- the rest wait in a short FIFO that sendPump() drains as budget returns, ahead
+-- of snapshot rows. A throttle result puts the message back at the front.
+-- SEND_COST keeps a 0.1 margin for clock jitter between client and server, so a
+-- message sent with less than 1.1 left waits up to 0.1 s (for example the 10th
+-- of a burst sent in a single frame).
+local sendBudget,sendPending,SEND_COST=10,{},1.1
+local function lastValue(...) local n=select('#',...); if n>0 then return (select(n,...)) end end
+-- Current clients return Enum.SendAddonMessageResult (some as the last value), older ones a boolean.
+local function sendOutcome(ok,...) if ok then return true,lastValue(...) end; return false,(...) end
+local function transmit(payload)
+ sendBudget=sendBudget-1
+ local ok,result=sendOutcome(pcall((C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage,PREFIX,payload,'PARTY'))
+ trace('TX '..payload:sub(1,24)..' '..tostring(ok)..(result~=nil and ' '..tostring(result) or ''))
+ local throttle=Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.AddonMessageThrottle or 3
+ if ok and result==throttle then sendBudget=0; return false,'throttled' end
+ if not ok or result==false or (type(result)=='number' and result~=0) then trace('SEND FAILED '..tostring(result)); return false,'send failed' end
+ return true,result
+end
 local function flaskSend(payload)
  if solo then solo.tx[#solo.tx+1]=payload; return true end
  if not IsInGroup() or IsInRaid() or not ((C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage) then return end
- local ok,err=pcall((C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage,PREFIX,payload,'PARTY'); trace('TX '..payload:sub(1,24)..' '..tostring(ok)); return ok,err
+ if #sendPending>0 or sendBudget<SEND_COST then
+  if #sendPending>=80 then trace('QUEUE FULL '..payload:sub(1,24)); return false,'queue full' end
+  sendPending[#sendPending+1]=payload; return true
+ end
+ local ok,err=transmit(payload); if err=='throttled' then table.insert(sendPending,1,payload) end; return ok,err
 end
+-- Called every frame: regain budget and send waiting messages while it lasts.
+local function sendPump(elapsed)
+ sendBudget=math.min(10,sendBudget+elapsed)
+ while sendBudget>=SEND_COST and #sendPending>0 do
+  if not IsInGroup() or IsInRaid() then sendPending={}; return end
+  local payload=table.remove(sendPending,1)
+  if select(2,transmit(payload))=='throttled' then table.insert(sendPending,1,payload); return end
+ end
+end
+-- The bulk snapshot stream only sends when nothing else is waiting and the
+-- budget allows it, so state and dialogue messages always go first.
+local function sendReady() return #sendPending==0 and sendBudget>=SEND_COST end
 local function localLine(who,line,screen)
  if not partyChatAllowed() then
   if screen and not solo then if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('[Innkeeper] '..line,1,.8,.3) end; if UIErrorsFrame then UIErrorsFrame:AddMessage(line,1,.8,.3,1) end end
@@ -203,6 +245,7 @@ local function flaskDisplayBody(target,line)
  if type(line)~='string' then return line end
  -- Party lines have no automatic addressee: do not prefix either character.
  if target=='Party' then return line end
+ if line=='Men snälla Max - Hur Svårt ska det vara?' or line=='Jag trodde mer om dig' or line=='Tro inte att det du känner nu kommer vara kvar när du kommer hem' then return line end
  if target~='Drazzo' and target~='Roffel' then return line end
  -- An already addressed line must not become "Drazzo, Drazzo, ...".
  if line:sub(1,#target+1)==target..',' or line:sub(1,#target+1)==target..' ' or line:sub(1,#target+1)==target..':' then return line end
@@ -280,6 +323,7 @@ local function flask(kind,manual,target)
  if target=='Party' and not partyChatAllowed() then return end
  if target=='Roffel' and not peerUnit() then return end
  if target~='Party' and kind=='general' then kind=target=='Drazzo' and 'paladin' or 'warrior' end
+ if target=='Roffel' and kind=='death' and math.random(100)<=35 then kind='warriorDeath' end
  local pool=flaskLines[kind]; if not pool then return end
  local n=flaskPick(kind)
  if target=='Drazzo' or target=='Party' then privateLine(target,kind,n) end
@@ -397,13 +441,16 @@ local function achievements()
 end
 local snapshotKey, snapshotQueue, snapshotAck, snapshotSerial = nil,{},nil,0
 local incoming
+local lastAppliedSerial=0
 local function snapshot()
  local lines={}
  for _,m in ipairs(missions) do lines[#lines+1]=table.concat({m[1],m[2],m[6],db.done[m[1]] and 1 or 0,db.skipped[m[1]] and 1 or 0,(db.route[m[1]] or (m[1]:match('^extra') and missionKind(m)=='quest')) and 1 or 0,m[3]},'|') end
  local mask=0; for i=1,3 do if not dayEnabled(i) then mask=mask+2^(i-1) end end; mask=math.floor(mask); return lines,table.concat(lines,'\n')..':'..mask,mask
 end
 send=function()
- if not IsInGroup() or IsInRaid() then return end
+ if not IsInGroup() or IsInRaid() or not partyChatAllowed() then return end
+ flaskSend('V119:'..VERSION)
+ if not syncVersionOK and not solo then return end
  if flaskHost() then
   flaskSend('P17:'..(db.active and '1' or '0')..':'..(db.partyHumor and '1' or '0'))
   local lines,key,mask=snapshot()
@@ -420,7 +467,7 @@ local function receiveSnapshot(m,sender)
  local cl=trustedClass(sender)
  local ack=tonumber(m:match('^A191|(%d+)$')); if ack then if flaskHost() and cl=='WARRIOR' and ack==snapshotSerial then snapshotAck=ack end; return end
  if flaskHost() or cl~='PALADIN' then return end
- local id,n,mask=m:match('^B191|(%d+)|(%d+)|([0-7])$'); if not id then id,n=m:match('^B191|(%d+)|(%d+)$') end; if id then n=tonumber(n); if n>=11 and n<=41 then incoming={id=id,n=n,rows={},mask=tonumber(mask) or 0} end; return end
+ local id,n,mask=m:match('^B191|(%d+)|(%d+)|([0-7])$'); if not id then id,n=m:match('^B191|(%d+)|(%d+)$') end; if id then n=tonumber(n); local serial=tonumber(id); if n>=11 and n<=41 and serial>lastAppliedSerial and (not incoming or serial>=tonumber(incoming.id)) then incoming={id=id,n=n,rows={},mask=tonumber(mask) or 0,age=0} end; return end
  local rid,ix,line=m:match('^R191|(%d+)|(%d+)|(.+)$'); if rid then ix=tonumber(ix); if incoming and incoming.id==rid and ix>=1 and ix<=incoming.n then incoming.rows[ix]=line end; return end
  local eid=m:match('^E191|(%d+)$'); if not incoming or eid~=incoming.id then return end
  local route,extra,done,skipped={},{},{},{}
@@ -432,7 +479,7 @@ local function receiveSnapshot(m,sender)
   else if k~='extra'..(i-#baseMissions) then return end; extra[#extra+1]={name=name,day=d,level=l,kind=r=='1' and 'quest' or 'dungeon'} end
   done[k]=a=='1' or nil; skipped[k]=b=='1' or nil
  end
- db.disabledDays={}; for i=1,3 do if math.floor(incoming.mask/2^(i-1))%2==1 then db.disabledDays[i]=true end end; db.route,db.extra,db.done,db.skipped=route,extra,done,skipped; rebuildMissions(); achievements(); refresh(); flaskSend('A191|'..eid); incoming=nil
+ db.disabledDays={}; for i=1,3 do if math.floor(incoming.mask/2^(i-1))%2==1 then db.disabledDays[i]=true end end; db.route,db.extra,db.done,db.skipped=route,extra,done,skipped; lastAppliedSerial=tonumber(eid); rebuildMissions(); achievements(); refresh(); flaskSend('A191|'..eid); incoming=nil
 end
 local function label(parent,x,y,size)
  local t=parent:CreateFontString(nil,'OVERLAY',size or 'GameFontNormal'); t:SetPoint('TOPLEFT',x,y); return t
@@ -661,7 +708,8 @@ local function soloTests()
  return table.concat(out,'\n')
 end
 local function diagnostics()
- local out={'Brotherhood '..VERSION,'Host: '..tostring(flaskHost()),'Party chat allowed: '..tostring(partyChatAllowed()),'Active: '..tostring(active()),'Host status received: '..tostring(receivedHost),'Campaign rows: '..#missions,'Points: '..score()..' / '..totalPoints(),'Save schema: '..tostring(db.schema),'Snapshot ACK: '..tostring(snapshotAck)..' / '..snapshotSerial,'Queued messages: '..#snapshotQueue}
+ local out={'Brotherhood '..VERSION,'Host: '..tostring(flaskHost()),'Party chat allowed: '..tostring(partyChatAllowed()),'Active: '..tostring(active()),'Host status received: '..tostring(receivedHost),'Peer addon version: '..tostring(syncPeerVersion or 'pending'),'Version compatible: '..tostring(syncVersionOK),'Campaign rows: '..#missions,'Points: '..score()..' / '..totalPoints(),'Save schema: '..tostring(db.schema),'Snapshot ACK: '..tostring(snapshotAck)..' / '..snapshotSerial,'Queued messages: '..#snapshotQueue}
+ out[#out+1]='Send budget: '..math.floor(sendBudget)..' / 10, waiting: '..#sendPending
  if GetBuildInfo then local v,b,_,toc=GetBuildInfo(); out[#out+1]='Client: '..tostring(v)..' / '..tostring(b)..' / '..tostring(toc) end
  for _,k in ipairs({'UnitFullName','UnitClass','SendChatMessage','CreateFrame','GetTime'}) do out[#out+1]=k..': '..type(_G[k]) end
  out[#out+1]='Addon send API: '..type((C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage)
@@ -789,28 +837,82 @@ local function build()
   local n=name; ui.tabButtons[n]=button(ui,n,20+(i-1)*130,-180,125,function() showTab(n) end)
  end
  showTab('Campaign');
- launcher:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_LEFT'); GameTooltip:AddLine('Max Äventyr'); GameTooltip:AddLine('Left click: Open / close',1,1,1); GameTooltip:AddLine('Right click: Pause / resume',1,1,1); GameTooltip:Show() end); launcher:SetScript('OnLeave',function() GameTooltip:Hide() end); ui:Hide(); refresh()
+ launcher:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_LEFT'); GameTooltip:AddLine('Max Äventyr'); GameTooltip:AddLine('Left click: Open / close',1,1,1); GameTooltip:AddLine('Right click: Pause / resume',1,1,1); GameTooltip:Show() end); launcher:SetScript('OnLeave',function() GameTooltip:Hide() end); ui:Hide()
+ -- The first refresh() runs in buildSafely (18_Events) once construction has succeeded.
 end
 local f=CreateFrame('Frame')
 local function event(e) local ok=pcall(f.RegisterEvent,f,e); eventStatus[e]=ok; if not ok then msg('Event unavailable: '..e) end end
 for _,e in ipairs({'ADDON_LOADED','PLAYER_LOGIN','PLAYER_LEVEL_UP','PLAYER_DEAD','QUEST_TURNED_IN','GROUP_ROSTER_UPDATE','CHAT_MSG_ADDON','UNIT_LEVEL','ENCOUNTER_END','PLAYER_ENTERING_WORLD','ZONE_CHANGED_NEW_AREA','PLAYER_LOGOUT'}) do event(e) end
 local tick,heartbeat=0,0
-f:SetScript('OnUpdate',function(_,elapsed)
- if not db then return end
+-- Fault containment. OnUpdate runs every frame for the whole session, so an
+-- uncaught error here would repeat every frame and abort the remaining timers
+-- of that frame (sync queue, heartbeat, playtime, meals, achievements, Flaskan).
+-- Each periodic step runs protected; the work, its order and timing are
+-- unchanged. fault() is the xpcall message handler, so it runs where the error
+-- happened: each distinct error goes once to WoW's error handler, with the real
+-- stack, so scriptErrors and BugSack still show it. Diagnostics log lines are
+-- rate-limited per error (each distinct error at most every 30 s, any error at
+-- most every 2 s), and the chat notice appears at most once a minute.
+local faultSeen,faultCount,faultClock,faultNext,faultNotice={},0,0,0,0
+local function fault(err)
+ err=tostring(err)
+ local last=faultSeen[err]
+ if faultClock<faultNext or (last and faultClock-last<30) then return err end
+ if not last then
+  if faultCount>=50 then faultSeen,faultCount={},0 end
+  faultCount=faultCount+1
+  local handler=geterrorhandler and geterrorhandler(); if handler then pcall(handler,err) end
+ end
+ faultSeen[err]=faultClock; faultNext=faultClock+2; trace('ERROR '..err)
+ if faultClock>=faultNotice then faultNotice=faultClock+60; msg('Update error; see Diagnostics.') end
+ return err
+end
+-- Lua 5.1's xpcall passes no arguments, so the step and its one argument are
+-- handed over in upvalues instead of a new closure every frame.
+local guardFn,guardArg
+local function guarded() return guardFn(guardArg) end
+local function guard(fn,arg) guardFn,guardArg=fn,arg; xpcall(guarded,fault) end
+local function onUpdate(elapsed)
  tick=tick+elapsed; heartbeat=heartbeat+elapsed
- if tick>=0.5 then tick=0; dungeonPopupTick(); if #snapshotQueue>0 then flaskSend(table.remove(snapshotQueue,1)) end; if ui and ui:IsShown() then refresh() end end
- if heartbeat>=15 then heartbeat=0; send() end
+ guard(sendPump,elapsed)
+ if incoming then incoming.age=(incoming.age or 0)+elapsed; if incoming.age>75 then incoming=nil end end
+ if tick>=0.5 then tick=0; guard(dungeonPopupTick); if #snapshotQueue>0 and sendReady() then local payload=snapshotQueue[1]; if flaskSend(payload) then table.remove(snapshotQueue,1) end end; if ui and ui:IsShown() then guard(refresh) end end
+ if heartbeat>=15 then heartbeat=0; guard(send) end
  if not active() then return end
  db.playtime=db.playtime+elapsed
- if heartbeat==0 then mealTick() end; innTick(elapsed)
- if heartbeat==0 then achievements() end
+ if heartbeat==0 then guard(mealTick) end; guard(innTick,elapsed)
+ if heartbeat==0 then guard(achievements) end
  flaskCooldown=math.max(0,flaskCooldown-elapsed)
  if db.flaskan and flaskHost() then
   flaskElapsed=flaskElapsed+elapsed
-  if flaskElapsed>=flaskNext and flaskCooldown==0 and not (InCombatLockdown and InCombatLockdown()) then flaskRandom(); flaskElapsed=0; flaskNext=math.random(720,1500) end
+  -- The timer restarts even if the remark fails, so a fault cannot retry every frame.
+  if flaskElapsed>=flaskNext and flaskCooldown==0 and not (InCombatLockdown and InCombatLockdown()) then guard(flaskRandom); flaskElapsed=0; flaskNext=math.random(720,1500) end
  end
-
+end
+f:SetScript('OnUpdate',function(_,elapsed)
+ if not db then return end
+ faultClock=faultClock+elapsed
+ guard(onUpdate,elapsed)
 end)
+-- A window that fails half-way through construction would stay on screen and
+-- fail again on every refresh, event and slash command for the whole session.
+-- Discard it so tracking, sync, dialogue and the /bh commands keep working
+-- without the UI. Diagnostics lives in the window, so the error is printed in
+-- chat once (and again by /bh), then re-raised so it is reported as before.
+-- Only construction counts: a complete window whose first refresh() fails is
+-- kept, as before.
+local uiError
+local function buildSafely()
+ local ok,err=pcall(build)
+ if not ok then
+  if ui then pcall(ui.Hide,ui) end
+  if BrotherhoodLauncher then pcall(BrotherhoodLauncher.Hide,BrotherhoodLauncher) end
+  ui=nil; uiError=tostring(err)
+  msg('The window could not be built; /bh commands still work. Error: '..uiError)
+  error(err,0)
+ end
+ refresh()
+end
 local function handleEvent(_,e,...)
  if e=='ADDON_LOADED' then if (...)=='Brotherhood' then init() end; return end
  if not db then return end
@@ -818,14 +920,26 @@ local function handleEvent(_,e,...)
  if e=='PLAYER_LOGOUT' then saveRuntime(); return end
  if e=='PLAYER_LOGIN' then
   local reg=(C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) or RegisterAddonMessagePrefix; if reg then local ok,result=pcall(reg,PREFIX); trace('Prefix registration: '..tostring(ok)..' / '..tostring(result)) end
-  if db.active then db.startLevel=db.startLevel or level() end; build(); update();  msg('v'..VERSION..' loaded. /bh'); return
+  if db.active then db.startLevel=db.startLevel or level() end; buildSafely(); update(); if partyChatAllowed() then flaskSend('V119:'..VERSION) end; msg('v'..VERSION..' loaded. /bh'); return
  end
- if e=='GROUP_ROSTER_UPDATE' then partner=nil; receivedHost=false; snapshotKey=nil; snapshotQueue={}; incoming=nil; update(); return end
+ if e=='GROUP_ROSTER_UPDATE' then partner=nil; receivedHost=false; syncVersionOK=false; syncPeerVersion=nil; syncWarned=false; snapshotKey=nil; snapshotQueue={}; sendPending={}; incoming=nil; lastAppliedSerial=0; update(); if partyChatAllowed() then flaskSend('V119:'..VERSION) end; return end
  if e=='CHAT_MSG_ADDON' then
   local p,m,c,s=...; if not(safe(p) and safe(m) and safe(c) and safe(s)) or p~=PREFIX or c~='PARTY' or type(m)~='string' or type(s)~='string' or #m>240 then return end
   if not IsInGroup() or IsInRaid() then return end
   if m=='T191' then if flaskHost() and active() and trustedClass(s)=='WARRIOR' then tavernElapsed=0 end; return end
-  trace('RX '..m:sub(1,24)); if m:match('^[BRAE]191|') then receiveSnapshot(m,s); return end
+  trace('RX '..m:sub(1,24))
+  local v=m:match('^V119:(%d+%.%d+%.%d+)$')
+  if v then
+   if senderClass(s) then
+    local prev=syncVersionOK
+    syncPeerVersion=v; syncVersionOK=v==VERSION
+    if not syncVersionOK and not syncWarned then syncWarned=true; msg('Version mismatch: '..VERSION..' vs '..v..'. Sync paused.') end
+    if syncVersionOK and not prev then send() end
+   end
+   return
+  end
+  if not syncVersionOK then return end
+  if m:match('^[BRAE]191|') then receiveSnapshot(m,s); return end
   if m:sub(1,6)=='IL111:' or m:sub(1,4)=='P17:' or m:sub(1,4)=='F16:' or m:sub(1,4)=='H16:' or m:sub(1,4)=='I16:' or m:sub(1,5)=='F193:' then flaskReceive(m,s); return end
   local u=peerUnit(); if not u or not senderMatchesUnit(s,u) then return end
   local name=UnitName(u); if not safe(name) or not name then return end
@@ -845,12 +959,14 @@ end
 f:SetScript('OnEvent',function(...) local ok,err=pcall(handleEvent,...); if not ok then trace('ERROR '..tostring(err)); msg('Event error; see Diagnostics.') end end)
 SLASH_BROTHERHOOD1='/bh'; SLASH_BROTHERHOOD2='/brotherhood'
 SlashCmdList.BROTHERHOOD=function(input)
- if not db or not ui then return end
+ -- Nothing to act on before login. Without a window (build failed), every
+ -- command still works; the window commands print the build error instead.
+ if not db or not (ui or uiError) then return end
  local cmd=(input or ''):lower():match('^%s*(.-)%s*$')
  if cmd=='help' then msg('/bh | /bh start | /bh pause | /bh sync | /bh status | /bh undo bosses/runs/epics/blames | /bh reset confirm | /bh tavern | /bh reminders | /bh joke | /bh flaskan | /bh complete | /bh meals on/off | /bh meal lunch 12:30 | /bh day 1/2/3')
  elseif cmd=='flaskan' then flask('general',true)
  elseif cmd=='joke' then innkeeper('general',false)
- elseif cmd=='tavern' then refresh(); ui:Show()
+ elseif cmd=='tavern' then if ui then refresh(); ui:Show() else msg('Window unavailable: '..uiError) end
  elseif cmd=='reminders' then db.reminders=not db.reminders; refresh(); msg(db.reminders and 'Reminders enabled.' or 'Reminders disabled.')
  elseif cmd=='complete' then if flaskHost() then if not dungeonComplete('manual') then msg('No uncounted dungeon visit.') end end
  elseif cmd=='meals on' or cmd=='meals off' then if flaskHost() then db.meals.enabled=cmd=='meals on'; msg('Meal reminders '..(db.meals.enabled and 'enabled' or 'disabled')) end
@@ -862,5 +978,5 @@ SlashCmdList.BROTHERHOOD=function(input)
  elseif cmd=='status' then local v,b,_,toc=GetBuildInfo(); msg(('Game %s build %s interface %s; schema %s'):format(v,b,toc,db.schema)); msg('Auto: level, death, quest; boss events when supported. Manual fallback available.'); msg('Partner: '..(partner and partner.name or 'none'))
  elseif cmd=='reset confirm' then if not flaskHost() then msg('Only the paladin can reset.'); return end; BrotherhoodDB=nil; init(); partner=nil; tavernElapsed=0; flaskElapsed=0; flaskCooldown=0; lastInn={}; page=1; snapshotKey=nil; snapshotQueue={}; update(); send(); msg('Campaign reset.')
  elseif cmd:match('^undo ') then if not active() then return end; local k=cmd:sub(6); if k=='runs' and not flaskHost() then return end; if k=='bosses' or k=='runs' or k=='epics' or k=='blames' then db[k]=math.max(0,db[k]-1); if k=='runs' then send() end; update() end
- else if ui:IsShown() then ui:Hide() else refresh(); ui:Show() end end
+ else if not ui then msg('Window unavailable: '..uiError) elseif ui:IsShown() then ui:Hide() else refresh(); ui:Show() end end
 end

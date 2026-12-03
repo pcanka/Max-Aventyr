@@ -116,5 +116,6 @@ local function build()
   local n=name; ui.tabButtons[n]=button(ui,n,20+(i-1)*130,-180,125,function() showTab(n) end)
  end
  showTab('Campaign');
- launcher:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_LEFT'); GameTooltip:AddLine('Max Äventyr'); GameTooltip:AddLine('Left click: Open / close',1,1,1); GameTooltip:AddLine('Right click: Pause / resume',1,1,1); GameTooltip:Show() end); launcher:SetScript('OnLeave',function() GameTooltip:Hide() end); ui:Hide(); refresh()
+ launcher:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_LEFT'); GameTooltip:AddLine('Max Äventyr'); GameTooltip:AddLine('Left click: Open / close',1,1,1); GameTooltip:AddLine('Right click: Pause / resume',1,1,1); GameTooltip:Show() end); launcher:SetScript('OnLeave',function() GameTooltip:Hide() end); ui:Hide()
+ -- The first refresh() runs in buildSafely (18_Events) once construction has succeeded.
 end
