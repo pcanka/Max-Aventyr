@@ -49,7 +49,7 @@ python3 test_logic.py
 
 The test harness uses the Lua 5.4 shared library. GitHub Actions performs the checks and creates the installable ZIP. A successful CI run does not replace testing inside WoW Forever.
 
-See [release notes](docs/RELEASE.md) for v1.12.8 behavior and limitations. The [publishing guide](docs/PUBLISHING.md) explains how verified private code is safely copied into this repository and how releases are created.
+See [release notes](docs/RELEASE.md) for v1.12.8 behavior and limitations. The [publishing guide](docs/PUBLISHING.md) explains how verified private code is safely copied into this repository. A new release requires explicit approval, represented by creating a `release/vX.Y.Z` branch at the reviewed public `main` commit; GitHub then verifies and packages the release automatically.
 
 ## Licensing and attribution
 

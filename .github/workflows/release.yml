@@ -1,6 +1,9 @@
 name: Publish Max Äventyr Release
 
 on:
+  push:
+    branches:
+      - 'release/v*'
   workflow_dispatch:
     inputs:
       version:
@@ -8,19 +11,20 @@ on:
         required: true
         type: string
 
-# Never publish directly from PRs or ordinary pushes.
-# Only this manually invoked job gets write access to create a tag/release.
+# Ordinary pushes to main and pull requests never publish.
+# A dedicated release/vX.Y.Z branch is the explicit approval signal.
+# Manual dispatch on main is retained as a fallback.
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.version }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   publish:
     name: Verify, package and publish
-    if: github.ref == 'refs/heads/main'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -33,10 +37,22 @@ jobs:
       - name: Validate version, source and release state
         shell: bash
         env:
-          REQUESTED: ${{ inputs.version }}
+          REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            if [[ ! "$REQUESTED" =~ ^release/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Release branch must be named release/vX.Y.Z"; exit 1
+            fi
+            REQUESTED="${REQUESTED#release/v}"
+          fi
+          # Never publish an unreviewed branch commit or release stale source.
+          git fetch origin main --depth=1
+          MAIN_SHA="$(git rev-parse FETCH_HEAD)"
+          if [[ "$GITHUB_SHA" != "$MAIN_SHA" ]]; then
+            echo "::error::Approved release must point at current public main. Re-review source."; exit 1
+          fi
           if [[ ! "$REQUESTED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version must look like 1.12.8"; exit 1
           fi
