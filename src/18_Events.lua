@@ -2,22 +2,55 @@ local f=CreateFrame('Frame')
 local function event(e) local ok=pcall(f.RegisterEvent,f,e); eventStatus[e]=ok; if not ok then msg('Event unavailable: '..e) end end
 for _,e in ipairs({'ADDON_LOADED','PLAYER_LOGIN','PLAYER_LEVEL_UP','PLAYER_DEAD','QUEST_TURNED_IN','GROUP_ROSTER_UPDATE','CHAT_MSG_ADDON','UNIT_LEVEL','ENCOUNTER_END','PLAYER_ENTERING_WORLD','ZONE_CHANGED_NEW_AREA','PLAYER_LOGOUT'}) do event(e) end
 local tick,heartbeat=0,0
-f:SetScript('OnUpdate',function(_,elapsed)
- if not db then return end
+-- Fault containment. OnUpdate runs every frame for the whole session, so an
+-- uncaught error here would repeat every frame and abort the remaining timers
+-- of that frame (sync queue, heartbeat, playtime, meals, achievements, Flaskan).
+-- Each periodic step runs protected; the work, its order and timing are
+-- unchanged. Reports are rate-limited: the same error at most every 30 s, a
+-- different one at most every 2 s, the chat notice at most once a minute.
+local faultText,faultWait,faultNotice=nil,0,0
+local function fault(err)
+ err=tostring(err)
+ if faultWait>0 and (err==faultText or faultWait>28) then return end
+ faultText,faultWait=err,30; trace('ERROR '..err)
+ if faultNotice<=0 then faultNotice=60; msg('Update error; see Diagnostics.') end
+end
+local function guard(fn,...) local ok,err=pcall(fn,...); if not ok then fault(err) end end
+local function onUpdate(elapsed)
  tick=tick+elapsed; heartbeat=heartbeat+elapsed
- if tick>=0.5 then tick=0; dungeonPopupTick(); if #snapshotQueue>0 then flaskSend(table.remove(snapshotQueue,1)) end; if ui and ui:IsShown() then refresh() end end
- if heartbeat>=15 then heartbeat=0; send() end
+ if tick>=0.5 then tick=0; guard(dungeonPopupTick); if #snapshotQueue>0 then guard(flaskSend,table.remove(snapshotQueue,1)) end; if ui and ui:IsShown() then guard(refresh) end end
+ if heartbeat>=15 then heartbeat=0; guard(send) end
  if not active() then return end
  db.playtime=db.playtime+elapsed
- if heartbeat==0 then mealTick() end; innTick(elapsed)
- if heartbeat==0 then achievements() end
+ if heartbeat==0 then guard(mealTick) end; guard(innTick,elapsed)
+ if heartbeat==0 then guard(achievements) end
  flaskCooldown=math.max(0,flaskCooldown-elapsed)
  if db.flaskan and flaskHost() then
   flaskElapsed=flaskElapsed+elapsed
-  if flaskElapsed>=flaskNext and flaskCooldown==0 and not (InCombatLockdown and InCombatLockdown()) then flaskRandom(); flaskElapsed=0; flaskNext=math.random(720,1500) end
+  -- The timer restarts even if the remark fails, so a fault cannot retry every frame.
+  if flaskElapsed>=flaskNext and flaskCooldown==0 and not (InCombatLockdown and InCombatLockdown()) then guard(flaskRandom); flaskElapsed=0; flaskNext=math.random(720,1500) end
  end
-
+end
+f:SetScript('OnUpdate',function(_,elapsed)
+ if not db then return end
+ if faultWait>0 then faultWait=faultWait-elapsed end; if faultNotice>0 then faultNotice=faultNotice-elapsed end
+ local ok,err=pcall(onUpdate,elapsed); if not ok then fault(err) end
 end)
+-- A window that fails half-way through construction would stay on screen and
+-- fail again on every refresh, event and slash command for the whole session.
+-- Discard it so tracking, sync and dialogue keep working without the UI; the
+-- error is re-raised so it is reported exactly as before. Only construction
+-- counts: a complete window whose first refresh() fails is kept, as before.
+local function buildSafely()
+ local ok,err=pcall(build)
+ if not ok then
+  if ui then pcall(ui.Hide,ui) end
+  if BrotherhoodLauncher then pcall(BrotherhoodLauncher.Hide,BrotherhoodLauncher) end
+  ui=nil
+  error(err,0)
+ end
+ refresh()
+end
 local function handleEvent(_,e,...)
  if e=='ADDON_LOADED' then if (...)=='Brotherhood' then init() end; return end
  if not db then return end
@@ -25,7 +58,7 @@ local function handleEvent(_,e,...)
  if e=='PLAYER_LOGOUT' then saveRuntime(); return end
  if e=='PLAYER_LOGIN' then
   local reg=(C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) or RegisterAddonMessagePrefix; if reg then local ok,result=pcall(reg,PREFIX); trace('Prefix registration: '..tostring(ok)..' / '..tostring(result)) end
-  if db.active then db.startLevel=db.startLevel or level() end; build(); update();  msg('v'..VERSION..' loaded. /bh'); return
+  if db.active then db.startLevel=db.startLevel or level() end; buildSafely(); update();  msg('v'..VERSION..' loaded. /bh'); return
  end
  if e=='GROUP_ROSTER_UPDATE' then partner=nil; receivedHost=false; snapshotKey=nil; snapshotQueue={}; incoming=nil; update(); return end
  if e=='CHAT_MSG_ADDON' then
