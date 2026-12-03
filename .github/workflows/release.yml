@@ -1,0 +1,96 @@
+name: Publish Max Äventyr Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact addon version to publish (example: 1.12.8)"
+        required: true
+        type: string
+
+# Never publish directly from PRs or ordinary pushes.
+# Only this manually invoked job gets write access to create a tag/release.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Verify, package and publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout approved public source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate version, source and release state
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REQUESTED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 1.12.8"; exit 1
+          fi
+          VERSION="$(sed -n "s/^local VERSION = '\([^']*\)'$/\1/p" src/01_Version.lua)"
+          if [[ "$VERSION" != "$REQUESTED" ]]; then
+            echo "::error::Requested $REQUESTED does not match source version $VERSION"; exit 1
+          fi
+          for toc in Brotherhood.toc Brotherhood_Camelot.toc; do
+            grep -Fxq "## Version: $VERSION" "$toc" || {
+              echo "::error::Version mismatch in $toc"; exit 1;
+            }
+          done
+          if [[ ! -s docs/RELEASE.md ]]; then
+            echo "::error::Release notes are missing"; exit 1
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::Release v$VERSION already exists. Refusing to overwrite."; exit 1
+          fi
+          if git ls-remote --exit-code origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag v$VERSION already exists. Refusing to overwrite."; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install Lua runtime
+        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0
+
+      - name: Verify generated runtime is up to date
+        run: python3 build.py --check
+
+      - name: Run Lua regression tests
+        run: python3 test_logic.py
+
+      - name: Build installable ZIP and SHA-256 checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/Brotherhood
+          cp Core.lua Brotherhood.toc Brotherhood_Camelot.toc README.md dist/Brotherhood/
+          cd dist
+          zip -qr "Brotherhood-v$VERSION.zip" Brotherhood
+          sha256sum "Brotherhood-v$VERSION.zip" > "Brotherhood-v$VERSION.zip.sha256"
+          unzip -t "Brotherhood-v$VERSION.zip"
+          ls -lh "Brotherhood-v$VERSION.zip" "Brotherhood-v$VERSION.zip.sha256"
+
+      - name: Publish new prerelease (never overwrite)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" \
+            "dist/Brotherhood-v$VERSION.zip" \
+            "dist/Brotherhood-v$VERSION.zip.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "Max Äventyr v$VERSION" \
+            --notes-file docs/RELEASE.md \
+            --prerelease

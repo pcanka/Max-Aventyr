@@ -9,7 +9,7 @@ Max Äventyr provides a Friday–Sunday campaign tracker, statistics, achievemen
 ## Installation
 
 1. Close WoW and **back up the `WTF` directory**, especially the character's `SavedVariables/Brotherhood.lua`.
-2. Download the `Brotherhood-v1.12.8` installation artifact from [GitHub Actions](../../actions/workflows/ci.yml).
+2. For a published version, download `Brotherhood-v1.12.8.zip` from [Releases](../../releases). If a Release is not yet available, use the `Brotherhood-v1.12.8` build artifact under [GitHub Actions](../../actions/workflows/ci.yml).
 3. Extract the archive so `Interface/AddOns/Brotherhood/Core.lua` and `Interface/AddOns/Brotherhood/Brotherhood.toc` exist. Do **not** create an extra nested `Brotherhood` directory.
 4. Enable **Max Äventyr** in the game's AddOns screen; use `/bh` to open the interface.
 
@@ -49,7 +49,7 @@ python3 test_logic.py
 
 The test harness uses the Lua 5.4 shared library. GitHub Actions performs the checks and creates the installable ZIP. A successful CI run does not replace testing inside WoW Forever.
 
-See [release notes](docs/RELEASE.md) for v1.12.8 behavior and limitations.
+See [release notes](docs/RELEASE.md) for v1.12.8 behavior and limitations. The [publishing guide](docs/PUBLISHING.md) explains how verified private code is safely copied into this repository and how releases are created.
 
 ## Licensing and attribution
 
