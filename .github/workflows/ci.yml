@@ -16,20 +16,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Lua runtime used by regression harness
-        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0
+        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0 lua5.1
       - name: Verify generated runtime matches modular source
         run: python3 build.py --check
       - name: Execute offline Lua regression tests
         run: python3 test_logic.py
+      - name: Lua 5.1 compatibility and stability regression checks
+        run: |
+          LUA=lua5.1 LUAC=luac5.1 python3 tests/run_solo_tests.py
+          LUA=lua5.1 LUAC=luac5.1 python3 tests/test_stability.py
       - name: Create addon install archive
         run: |
           mkdir -p dist/Brotherhood
           cp Core.lua Brotherhood.toc Brotherhood_Camelot.toc README.md dist/Brotherhood/
           cd dist
-          zip -qr Brotherhood-v1.12.8.zip Brotherhood
+          zip -qr Brotherhood-v1.12.9.zip Brotherhood
       - name: Attach build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Brotherhood-v1.12.8
-          path: dist/Brotherhood-v1.12.8.zip
+          name: Brotherhood-v1.12.9
+          path: dist/Brotherhood-v1.12.9.zip
           if-no-files-found: error
