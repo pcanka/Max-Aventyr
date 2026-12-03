@@ -9,11 +9,11 @@ Max Äventyr provides a Friday–Sunday campaign tracker, statistics, achievemen
 ## Installation
 
 1. Close WoW and **back up the `WTF` directory**, especially the character's `SavedVariables/Brotherhood.lua`.
-2. For a published version, download `Brotherhood-v1.12.8.zip` from [Releases](../../releases). If a Release is not yet available, use the `Brotherhood-v1.12.8` build artifact under [GitHub Actions](../../actions/workflows/ci.yml).
+2. Download **`Brotherhood-v1.12.8.zip`** from the [published v1.12.8 prerelease](../../releases/tag/v1.12.8). Use the ZIP under **Assets**, not GitHub's **Code → Download ZIP** source archive.
 3. Extract the archive so `Interface/AddOns/Brotherhood/Core.lua` and `Interface/AddOns/Brotherhood/Brotherhood.toc` exist. Do **not** create an extra nested `Brotherhood` directory.
-4. Enable **Max Äventyr** in the game's AddOns screen; use `/bh` to open the interface.
+4. Enable **Max Äventyr** in the game's AddOns screen; use `/bh` to open the interface. For a first check, enter `/console scriptErrors 1`, then `/reload`, open **Settings → Diagnostics → Solo tests** and check for failures.
 
-Keep the addon folder named **`Brotherhood`**. This internal identifier is preserved for backward compatibility. Install the **same version on both clients** because Flaskan dialogue messages reference numeric indexes.
+Keep the addon folder named **`Brotherhood`**. This internal identifier is preserved for backward compatibility. **Both players must install the exact same version**, because Flaskan dialogue messages reference numeric indexes and there is no automatic version-negotiation safeguard yet.
 
 ### Controls
 
@@ -21,20 +21,23 @@ Keep the addon folder named **`Brotherhood`**. This internal identifier is prese
 | --- | --- |
 | `/bh` | Toggle addon UI |
 | `/bh help` | List supported commands |
-| `/bh status` | View addon/client information |
+| `/bh status` / `/bh sync` | View client and synchronization status / request a new exchange |
 | `/bh flaskan` | Request a Flaskan remark |
 | `/bh joke` | Request an innkeeper remark |
 | `/bh complete` | Manually record dungeon completion (host only) |
 | `/bh start` / `/bh pause` | Host-controlled campaign state |
+| `/bh reset confirm` | Reset local campaign data; back up SavedVariables first |
 
 ## Features and boundaries
 
 - Three selectable LAN days with mission progress, extra objectives and side quests
 - Local character statistics and achievements
 - Dungeon completion prompt following a recognized final-boss event, with manual fallback
-- Fictional dialogue and optional party chat; the addon restricts relevant party behavior to the intended two-character group
+- Fictional dialogue and optional real party chat; visible party humor is limited to the intended, verified two-character group
 - Flaskan topic-aware dialogue variation, implemented locally without network APIs or AI services
 - Solo diagnostics that simulate communication without sending actual network messages
+
+**Current limitations:** The addon is hard-coded to the named Drazzo/Roffel duo. Its technical addon-message synchronization may still send packets on the PARTY channel in groups larger than two, even though visible party humor is restricted. Real two-client sync, Roffel's identity format and boss events are **not yet live-verified**. The next **planned**, unpublished v1.12.9 release targets version checking, reconnects and more robust synchronization; configurable players are a later idea.
 
 The addon does **not** perform protected combat actions or automate movement. Optional chat features should be used responsibly and in accordance with server policies. Public source visibility is not itself a guarantee of official approval.
 
@@ -49,7 +52,9 @@ python3 test_logic.py
 
 The test harness uses the Lua 5.4 shared library. GitHub Actions performs the checks and creates the installable ZIP. A successful CI run does not replace testing inside WoW Forever.
 
-See [release notes](docs/RELEASE.md) for v1.12.8 behavior and limitations. The [publishing guide](docs/PUBLISHING.md) explains how verified private code is safely copied into this repository. A new release requires explicit approval, represented by creating a `release/vX.Y.Z` branch at the reviewed public `main` commit; GitHub then verifies and packages the release automatically.
+**Release status:** [v1.12.8](../../releases/tag/v1.12.8) is already published as a **prerelease**, not a fully client-verified stable release. See [release notes](docs/RELEASE.md) for the current behavior and limitations.
+
+**For maintainers:** The private development repository is separate from this public source mirror. Follow the [publishing guide](docs/PUBLISHING.md): review the public Pull Request and pass CI first; only after explicit release approval create a `release/vX.Y.Z` branch from public `main`. GitHub then verifies the version, reruns tests and packages a Release. `Run workflow` on `main` remains a manual fallback.
 
 ## Licensing and attribution
 
