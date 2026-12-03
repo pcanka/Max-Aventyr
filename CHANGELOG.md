@@ -1,0 +1,24 @@
+# Changelog
+
+## Unreleased: stability review (branch `stability/architecture-review`)
+
+Stability fixes from the [stability and performance review](docs/STABILITY_REVIEW.md). Features, dialogue, UI text, the network message format and the SavedVariables schema are unchanged. On the normal path the addon behaves identically. Only failure handling changed. Open follow-ups are in [docs/TODO.md](docs/TODO.md). The version is still 1.12.8 (see TODO L7).
+
+### Fixed
+- **C1 (Critical): Errors in the per-frame update loop no longer repeat every frame for the rest of the session.** (`src/18_Events.lua`)
+  - Each periodic step now runs protected, in the same order with the same timing: dungeon popup, snapshot queue, window refresh, sync heartbeat, meal check, innkeeper timers, achievements and Flaskan timer. A failing step no longer aborts the steps after it. Previously a failing sync heartbeat meant achievements and meal reminders never ran, and a failing popup check stalled the snapshot queue.
+  - A failure is written to the Diagnostics log at most every 30 s for the same error and every 2 s for a different one. Players see at most one chat line a minute: "Update error; see Diagnostics." This message only appears when something has gone wrong.
+  - If a Flaskan remark fails, its random timer still restarts instead of retrying every frame.
+- **H1 (High): A UI that fails partway through construction no longer leaves a broken window on screen.** (`src/18_Events.lua`, `src/17_UI.lua`)
+  - If building the window fails, for example because the client lacks a template or API, the half-built window and minimap button are hidden and discarded. Tracking, sync and dialogue keep working without the UI. The error is still reported exactly as before ("Event error; see Diagnostics.").
+  - A fully built window whose first refresh fails is kept, as before. To make that distinction, the first `refresh()` moved from the end of `build()` to directly after it. The call order is unchanged.
+
+### Added (development only, not part of the addon package)
+- **H2 (High, mitigated): Lua 5.1 compatibility guard.** `tests/test_stability.py` checks that `Core.lua` compiles under Lua 5.1 (the client's runtime, while CI uses 5.4). It also checks that only allowlisted globals are used, that no 5.2+ library calls are present, and how much room is left under the 5.1 compiler limits. Running it in CI is TODO H2-CI (needs approval).
+- `tests/test_stability.py` with `tests/stability_scenarios.lua` and `tests/wow_stubs.lua`: fault-containment scenarios for C1 and H1, plus a normal-session control scenario. 13 of the checks fail on the pre-fix `Core.lua`, and all pass now.
+- `tests/run_solo_tests.py`: runs the existing built-in solo tests with the same harness as `test_logic.py`, through any Lua executable (Windows and Lua 5.1 included).
+- `docs/STABILITY_REVIEW.md` (findings and comparison with Ace3, BigWigs, DBM and Questie) and `docs/TODO.md` (open items, ready for pickup).
+
+### Unchanged
+- `test_logic.py` and `soloTests()`: not modified. All 27 built-in solo tests pass under Lua 5.1.5.
+- The version number, `.toc` files, CI and release workflows, README and release notes.
