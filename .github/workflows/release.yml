@@ -87,4 +87,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "v$VERSION"             "dist/Brotherhood-v$VERSION.zip"             "dist/Brotherhood-v$VERSION.zip.sha256"             --target "$GITHUB_SHA"             --title "Max Äventyr v$VERSION"             --notes-file docs/RELEASE.md             --prerelease             --verify-tag=false
+          gh release create "v$VERSION" \
+            "dist/Brotherhood-v$VERSION.zip" \
+            "dist/Brotherhood-v$VERSION.zip.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "Max Äventyr v$VERSION" \
+            --notes-file docs/RELEASE.md \
+            --prerelease
