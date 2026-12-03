@@ -4,11 +4,13 @@ local function trace(t) log[#log+1]=t; if #log>80 then table.remove(log,1) end e
 local function active() return db and db.active and not db.localPause and (flaskHost() or (identity('player')=='Roffel' and receivedHost and peerUnit() and (solo or IsInGroup()))) end
 -- Addon-message budget. The server gives each prefix a burst of 10 messages and
 -- regains 1 per second; a send over budget fails with AddonMessageThrottle and
--- the message is lost (warcraft.wiki.gg: C_ChatInfo.SendAddonMessage). Anything
--- the server would accept still goes out at once, exactly as before; the rest
--- waits in a short FIFO that sendPump() drains as budget returns, ahead of
--- snapshot rows. A throttle result puts the message back at the front.
--- SEND_COST keeps a 0.1 margin for clock jitter between client and server.
+-- the message is lost (warcraft.wiki.gg: C_ChatInfo.SendAddonMessage). The
+-- addon keeps the same budget: a message within it goes out at once, as before;
+-- the rest wait in a short FIFO that sendPump() drains as budget returns, ahead
+-- of snapshot rows. A throttle result puts the message back at the front.
+-- SEND_COST keeps a 0.1 margin for clock jitter between client and server, so a
+-- message sent with less than 1.1 left waits up to 0.1 s (for example the 10th
+-- of a burst sent in a single frame).
 local sendBudget,sendPending,SEND_COST=10,{},1.1
 local function lastValue(...) local n=select('#',...); if n>0 then return (select(n,...)) end end
 -- Current clients return Enum.SendAddonMessageResult (some as the last value), older ones a boolean.

@@ -25,21 +25,25 @@ Both scripts accept `--core PATH` to test another `Core.lua` (for example an old
 - `Core.lua` compiles under Lua 5.1.
 - Every global that `Core.lua` reads or writes is on an allowlist. A misspelled local silently becomes a `nil` global and only fails when that code path runs, so the allowlist catches it early. A genuinely new WoW API must be added to `ALLOWED_READS` on purpose.
 - No Lua 5.2+ library calls are used.
-- It reports how much headroom is left under the 5.1 limits. `soloTests()` already uses 50 of the 60 allowed upvalues: new tests belong here, not in `soloTests()`.
+- It reports how much headroom is left under the 5.1 limits: the most upvalues, simultaneously active locals and registers used by any function. `soloTests()` already uses 50 of the 60 allowed upvalues: new tests belong here, not in `soloTests()`.
 
 **Fault-containment scenarios** (`stability_scenarios.lua`, using the WoW API mock in `wow_stubs.lua`). Each scenario runs in a fresh Lua state, with the scenario code appended to `Core.lua` so it can reach the addon's file-level locals.
 
 | Scenario | Covers |
 | --- | --- |
 | `normal_session` | Control case: login, `/bh`, a minute of play with the window open, all without errors. Checks that the mock is faithful and that the normal path is unchanged. |
-| `heartbeat_fault` | C1: a heartbeat step that keeps failing neither escapes the update loop nor starves later steps. |
+| `heartbeat_fault` | C1: a heartbeat step that keeps failing neither escapes the update loop nor starves later steps. The error reaches WoW's error handler once, while the failing call is still on the stack. |
 | `corrupt_saved_value` | C1: `refresh()` and achievements fail on every run because of a corrupt saved value. The session keeps going, notices are rate-limited, and the complete window is kept. |
 | `flaskan_timer_fault` | C1: a failing Flaskan remark restarts its timer instead of retrying every frame. |
-| `partial_ui_build` | H1: a UI that fails partway through construction is discarded instead of failing on every refresh, event and slash command. |
+| `fault_rate_limit` | C1: three errors in every frame for 10 minutes. None is starved in the log, each reaches the error handler once, and errors with changing text stay bounded. Drives `fault()` directly. |
+| `partial_ui_build` | H1: a UI that fails partway through construction is discarded instead of failing on every refresh, event and slash command. `/bh help`, `start` and `sync` keep working, and the build error is shown in chat. |
 | `small_campaign_timing` | H3 control case: under the server throttle, a normal 11-row snapshot goes out exactly as before (13 messages, 0.5 s apart, none rejected). |
 | `throttle_budget` | H3: the largest campaign (41 rows) under the server throttle arrives complete, no send is rejected, and the heartbeat continues. |
 | `throttle_retry` | H3: with a server stricter than the local budget, rejected messages are retried in order instead of lost. |
+| `throttle_jitter` | H3: up to 80 ms of network jitter while waiting messages drain. The 0.1 margin absorbs it. With the margin removed, this scenario gets a rejection. |
+| `send_results` | H3: every return shape of the send API (enum, enum as the last value, old boolean results, no result). Only a throttle result is retried. |
+| `send_queue_edges` | H3: the 10th message of a one-frame burst waits at most 0.1 s, the queue keeps at most 40 messages (oldest dropped), and a group change discards waiting messages. |
 
-The mock server enforces the documented per-prefix throttle (`STUB.server.burst`, refilling at 1 per second of game time). Run against the pre-fix `Core.lua`, 16 of these checks fail. Run against the current one, all pass.
+The mock server enforces the documented per-prefix throttle (`STUB.server.burst`, refilling at 1 per second of game time), optionally with jitter (`STUB.server.jitter`). Its refill model is the documented one. The real server's may differ, which only an in-game session can show. Run against the pre-fix `Core.lua`, 29 of these checks fail and one scenario cannot run. Run against the current one, all pass.
 
 To add a scenario, write a function `S.<name>` in `stability_scenarios.lua` and add the name to `SCENARIOS` in `test_stability.py`. If the code under test calls a WoW API the mock lacks, add it to `wow_stubs.lua`.

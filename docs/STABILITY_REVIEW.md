@@ -17,7 +17,7 @@ The codebase is in better shape than most hobby addons. Buffers are bounded, eve
 
 ## Architecture in brief
 
-`build.py` concatenates 19 modules from `src/` into a single Lua chunk, `Core.lua`. All state lives in file-level locals: 119 are live in the main chunk, out of Lua 5.1's limit of 200. One hidden frame drives everything:
+`build.py` concatenates 19 modules from `src/` into a single Lua chunk, `Core.lua`. All state lives in file-level locals: at most 133 are active at once in the main chunk, out of Lua 5.1's limit of 200. One hidden frame drives everything:
 
 ```
 CreateFrame('Frame') ──┬─ OnEvent  → pcall(handleEvent)                        [protected before this review]
@@ -48,7 +48,7 @@ CreateFrame('Frame') ──┬─ OnEvent  → pcall(handleEvent)               
 
 | Cadence | Work |
 | --- | --- |
-| Every frame (60–144 Hz) | Roughly 9–15 cheap C API calls for identity checks (`active()`, `flaskHost()`, `peerUnit()`). On the host, one small table allocation in `innTick` (M3). Now also 2 `pcall`s (C1, negligible). |
+| Every frame (60–144 Hz) | Roughly 9–15 cheap C API calls for identity checks (`active()`, `flaskHost()`, `peerUnit()`). On the host, one small table allocation in `innTick` (M3). Now also 2–3 protected calls (`xpcall`; C1 and H3, negligible) and no new allocations. |
 | Every 0.5 s | Popup check and one queued message. With the window open: a full `refresh()`, including two `SetPortraitTexture` calls (M5). |
 | Every 15 s | Heartbeat: 2 addon messages from the host and 1–2 from the partner, plus achievements, plus the meal check. |
 | On change | Snapshot burst of up to 43 messages: 2 per second while budget lasts, then 1 per second (H3). |
@@ -59,7 +59,7 @@ There are no leaks, and the steady-state CPU and garbage cost is small. Performa
 
 | Concern | Max Äventyr | Ace3 (WoWUIDev/Ace3) | BigWigs / DBM | Questie |
 | --- | --- | --- | --- | --- |
-| Error isolation | `pcall` around events and sends. The update loop was unprotected (fixed in C1). Errors go to an internal log only. | CallbackHandler dispatches handlers through `securecallfunction`. ChatThrottleLib wraps sends in `xpcall(..., geterrorhandler())`. | DBM is reported to use `xpcall(v, geterrorhandler())` in `ADDON_LOADED`¹ | `pcall` around `OnCommReceived`. |
+| Error isolation | `pcall` around events and sends. The update loop was unprotected. Since C1 it runs under `xpcall`, and each distinct error goes once to `geterrorhandler()`, the ChatThrottleLib pattern. Event errors still go to an internal log only (M1). | CallbackHandler dispatches handlers through `securecallfunction`. ChatThrottleLib wraps sends in `xpcall(..., geterrorhandler())`. | DBM is reported to use `xpcall(v, geterrorhandler())` in `ADDON_LOADED`¹ | `pcall` around `OnCommReceived`. |
 | Timers | One always-on per-frame `OnUpdate`. | AceTimer uses `C_Timer.After` with a 0.01 s minimum, drift compensation and no OnUpdate. ChatThrottleLib's frame hides itself when its queues are empty. | Scheduler-based. BigWigs debounces with `C_Timer.NewTimer`¹. | `C_Timer.After` and `C_Timer.NewTicker` stagger broadcasts. |
 | Comms throttling | Before: a fixed 2 messages/s for snapshots, with the API result ignored, so throttled messages were lost. Now (H3): a budget of 10 that refills at 1 per second, with a 0.1 margin. Messages are re-queued on `AddonMessageThrottle`, and state and dialogue go before snapshot rows. | ChatThrottleLib: `MAX_CPS=800`, `BURST=4000`, `MSG_OVERHEAD=40`. Three priorities with round-robin. Maps `Enum.SendAddonMessageResult` and re-queues on `AddonMessageThrottle`. | BigWigs retries a throttled send after 3 s¹. DBM rate-limits per target (1 s) and per timer request (10 s). | AceComm on top of ChatThrottleLib. Sheds load above 15 group members. |
 | Version negotiation | None. Not needed for two known players (H4 closed). | Not applicable (libraries). | BigWigs sends an integer version plus hash in `Q^`/`V^` messages and warns when out of date. DBM sends `DBMSyncProtocol` with every sync. | `commMessageVersion` with a floor comparison. Incompatible versions are dropped with a warning once per session. |
@@ -96,18 +96,25 @@ Severity scale:
 - A failing popup check stalled the snapshot queue.
 - A failing Flaskan remark never reset its timer, so it retried every frame.
 
-Plausible triggers include an unexpected API return on the not-yet-verified WoW Forever client, or a corrupt saved value. **Fix:** each step runs protected, in the same order with the same timing. Errors go to the Diagnostics log at most every 30 s for the same error and every 2 s for a different one. The chat notice "Update error; see Diagnostics." appears at most once a minute. The Flaskan timer restarts even when a remark fails.
+Plausible triggers include an unexpected API return on the not-yet-verified WoW Forever client, or a corrupt saved value. **Fix:** each step runs protected (`xpcall`), in the same order with the same timing.
+- **WoW's error handler.** Each distinct error goes there once, with the stack of the failing call, so `scriptErrors` and BugSack still show it, as they did before.
+- **Diagnostics log.** Each distinct error is logged at most every 30 s, and any error at most every 2 s, so no error is starved by others.
+- **Chat.** The notice "Update error; see Diagnostics." appears at most once a minute.
+- **Flaskan.** The timer restarts even when a remark fails.
 
 ### High
 
 **H1: A UI that fails partway through construction survives as a broken window.** Status: **fixed**.
-`src/17_UI.lua` `build()` and `src/18_Events.lua` `PLAYER_LOGIN`. `build()` assigns `ui` first and hides the window last. If any widget call failed in between (a missing template or API on the client), the half-built window stayed visible. The update loop then called `refresh()` on it every 0.5 s, and every event's `update()` failed on missing fields, so tracking events reported an error each time. **Fix:** `buildSafely()` discards a window whose construction failed: it hides the frame and launcher and sets `ui=nil`. It then re-raises the error, so it is reported exactly as before. Tracking, sync and dialogue keep working without the UI. A fully built window whose first `refresh()` fails is kept, as before. To support that, the first `refresh()` moved from the end of `build()` into `buildSafely()`, with the same call order.
+`src/17_UI.lua` `build()` and `src/18_Events.lua` `PLAYER_LOGIN`. `build()` assigns `ui` first and hides the window last. If any widget call failed in between (a missing template or API on the client), the half-built window stayed visible. The update loop then called `refresh()` on it every 0.5 s, and every event's `update()` failed on missing fields, so tracking events reported an error each time. **Fix:** `buildSafely()` discards a window whose construction failed: it hides the frame and launcher and sets `ui=nil`.
+- **Reporting.** Diagnostics lives in that window, so the error text is printed in chat once, and again when the player types `/bh` or `/bh tavern`. The error is then re-raised, so it is also reported as before.
+- **What keeps working.** Tracking, sync, dialogue and every other `/bh` command work without the UI.
+- **Complete windows are kept.** A fully built window whose first `refresh()` fails is kept, as before. To support that, the first `refresh()` moved from the end of `build()` into `buildSafely()`, with the same call order.
 
 **H2: Nothing tests the game's Lua 5.1.** Status: **mitigated**, with CI wiring in TODO (needs approval).
 `.github/workflows/ci.yml` and `test_logic.py`. CI runs the tests on Lua 5.4, while the client embeds Lua 5.1. On 5.4, functions can have up to 255 upvalues, and newer syntax and library functions exist. `soloTests()` already uses **50 of Lua 5.1's 60 upvalues**. A few more test lines there, or one 5.4-only construct, would make `Core.lua` fail to compile in game, so the addon would not load at all, while CI stayed green. **Mitigation:** `tests/test_stability.py` checks four things: it compiles under 5.1, uses only allowlisted globals (which catches typos that become nil globals), contains no 5.2+ library calls, and stays within the compiler limits. `tests/run_solo_tests.py` runs the existing suite under 5.1. Wiring these into CI is in the TODO list.
 
 **H3: Sends ignore the per-prefix throttle and the API result, so snapshot sync can livelock.** Status: **fixed** (approved by the owner, 2026-12-03).
-`src/08_Chat.lua:5-9` `flaskSend()` and `src/13_Sync.lua:8-20` `send()`.
+`flaskSend()` in `src/08_Chat.lua` and `send()` in `src/13_Sync.lua:8-20`.
 
 - **The documented throttle.** Modern clients (retail since 10.2.7, Classic since 4.4.0) give each prefix **10 messages, refilling at 1 per second**. When that runs out, `SendAddonMessage` returns `AddonMessageThrottle` and the message is not sent.
 - **The addon ignores the result.** `flaskSend` logs only `pcall`'s success flag, so throttled messages vanish, and the Diagnostics log still says `true`.
@@ -119,7 +126,8 @@ Whether WoW Forever enforces this throttle is unverified.
 
 **Fix** (`src/08_Chat.lua`, `src/18_Events.lua`, plus a Diagnostics line in `src/16_Diagnostics.lua`):
 - **Local budget.** The addon tracks the same budget as the server: 10 messages, refilling at 1 per second. A message needs 1.1 of budget, leaving 0.1 as a margin for clock jitter.
-- **Normal case unchanged.** Any message the server would accept still goes out at once, exactly as before.
+- **Normal case unchanged.** A message within the budget goes out at once, as before. The 0.1 margin can delay a message the server would just have accepted by up to 0.1 s, for example the 10th message of a burst sent in a single frame. The addon never sends such bursts.
+- **Group changes.** Waiting messages are discarded when the group changes, like the snapshot queue, so they never reach a different group.
 - **Over budget.** A message waits in a short first-in-first-out queue (at most 40 entries) that empties as budget returns. Snapshot rows only go out when nothing else is waiting.
 - **Server says no.** If the server still returns `AddonMessageThrottle`, the message goes back to the front of the queue instead of being lost.
 - **Diagnostics.** The `TX` trace now shows the send result code, and Diagnostics shows the current budget and queue length.
@@ -158,6 +166,19 @@ All Medium and Low findings (M1–M9, L1–L8) are written up in [TODO.md](TODO.
 | L7 | Low | This build still reports v1.12.8 even though `Core.lua` differs from the published prerelease | owner decision |
 | L8 | Low | Unacknowledged snapshots are still resent every 15 s (now within budget) | needed |
 
+## Independent review of the fixes
+
+A second agent reviewed the fixes on 2026-12-03, without trusting this document. It compared the old and new code over an hour-long simulated session at two frame rates, and found the normal path identical: sent messages and timing, chat output, counters and the random-number sequence all matched. It also confirmed the test counts and compiler-limit numbers. Its findings, all fixed on this branch:
+
+| Severity | Finding | Fix |
+| --- | --- | --- |
+| Medium | After a failed window build, every `/bh` command was silently ignored, and the "see Diagnostics" hint pointed to a window that no longer existed. | All commands work without the window, and the window commands print the build error. |
+| Medium | C1 hid update-loop errors from WoW's error handler, so `scriptErrors` and BugSack no longer saw them. | Each distinct error goes once to `geterrorhandler()`, from inside `xpcall`, so the stack is the real one. |
+| Low | Waiting messages survived a group change and could reach a larger group. The receiver still blocked them, because it checks the party. | The queue is cleared on `GROUP_ROSTER_UPDATE`. |
+| Low | With three or more errors in every frame, the rate limiter starved one of them, and error lines crowded out the log. | Rate limiting is per error: each at most every 30 s, any at most every 2 s. |
+| Low | "Anything the server would accept goes out exactly as before" overstated it, because of the 0.1 margin. | Reworded everywhere. A scenario now pins the actual behavior. |
+| Nit | Stale numbers in this document, and tests that missed these cases. | Corrected. New scenarios cover each finding and the API's return shapes. A jitter scenario fails if the margin is removed. |
+
 ## Changelog
 
 See [CHANGELOG.md](../CHANGELOG.md). Fixed: **C1**, **H1** and **H3**. Mitigated: **H2** (offline Lua 5.1 guard). Closed: **H4** (won't fix).
@@ -168,9 +189,10 @@ See [CHANGELOG.md](../CHANGELOG.md). Fixed: **C1**, **H1** and **H3**. Mitigated
 | --- | --- |
 | `python build.py --check` | PASS: `Core.lua` matches the sources byte-for-byte |
 | Existing solo tests under Lua 5.1.5 (`tests/run_solo_tests.py`, same harness as `test_logic.py`) | PASS, 27 of 27, before and after the changes |
-| `tests/test_stability.py` under Lua 5.1.5 | PASS, 35 of 35 checks |
-| Same suite against the pre-fix `Core.lua` (`--core`) | 16 checks FAIL, one on every defect each scenario targets. For example, 33 messages are rejected and the snapshot breaks at row 15. Both control scenarios (`normal_session`, `small_campaign_timing`) pass on both versions. |
-| Lua 5.1 headroom after the changes | 50/60 upvalues (`soloTests`), 127/200 live locals in the main chunk, 131/250 registers |
+| `tests/test_stability.py` under Lua 5.1.5 | PASS, 58 of 58 checks |
+| Same suite against the pre-fix `Core.lua` (`--core`) | 29 checks FAIL, and the `fault_rate_limit` scenario cannot run, because the code it tests did not exist. For example, 33 messages are rejected and the snapshot breaks at row 15. Both control scenarios (`normal_session`, `small_campaign_timing`) pass on both versions. |
+| Same suite against this branch before the independent review's fixes | 9 checks FAIL, one or more for each of the review's findings |
+| Lua 5.1 headroom after the changes | 50/60 upvalues (`soloTests`), at most 133/200 locals active at once (main chunk), 137/250 registers |
 
 **Not verified here:**
 

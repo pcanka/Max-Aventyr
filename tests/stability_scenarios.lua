@@ -36,6 +36,10 @@ S.heartbeat_fault=function()
  check('failure is logged and reported once',function()
   assert(STUB.has(log,'IsInGroup failed'),'missing from Diagnostics log'); assert(STUB.count('Update error')==1,STUB.count('Update error'))
  end)
+ check("failure reaches WoW's error handler once, with the stack of the failing call",function()
+  assert(#STUB.errors==1,#STUB.errors..' handler calls'); assert(STUB.errors[1].err:find('IsInGroup failed',1,true),STUB.errors[1].err)
+  assert(STUB.errors[1].stack:find('IsInGroup',1,true),'handler ran after the stack was gone')
+ end)
 end
 
 -- C1: a corrupt saved value makes refresh() and achievements() fail on every
@@ -64,18 +68,31 @@ S.flaskan_timer_fault=function()
 end
 
 -- H1: the UI fails half-way through construction (a template the client does
--- not provide). The half-built window must not survive to fail every refresh.
+-- not provide). The half-built window must not survive to fail every refresh,
+-- and the /bh commands must keep working without it.
 S.partial_ui_build=function()
  STUB.failTemplate='UIPanelScrollFrameTemplate'
  login()
- check('build failure is reported exactly as before',function() assert(STUB.count('Event error; see Diagnostics.')==1) end)
+ check('build failure is reported as before',function() assert(STUB.count('Event error; see Diagnostics.')==1) end)
+ check('the build error is shown in chat once',function()
+  assert(STUB.count('The window could not be built')==1); assert(STUB.count('template unavailable: UIPanelScrollFrameTemplate')==1)
+ end)
  check('half-built window and launcher are discarded',function()
   assert(ui==nil,'ui still set'); assert(not BrotherhoodWindow:IsShown(),'window visible'); assert(not BrotherhoodLauncher:IsShown(),'launcher visible')
  end)
- db.active=true
+ local function slash(cmd) return pcall(SlashCmdList.BROTHERHOOD,cmd) end
+ local prints=#STUB.prints
+ check('/bh help still prints the command list',function() assert(slash('help')); assert(#STUB.prints==prints+1 and STUB.count('/bh reset confirm')==1) end)
+ check('/bh start still starts the campaign',function() assert(slash('start')); assert(db.active==true) end)
  local ok,err=STUB.run(30)
  check('OnUpdate runs cleanly without the UI',function() assert(ok,err); assert(STUB.count('Update error')==0) end)
- check('slash command is safe without the UI',function() assert(pcall(SlashCmdList.BROTHERHOOD,'')) end)
+ -- A state message goes out at once or waits for budget; count both.
+ local function states() local n=STUB.sentCount('^P17:'); for _,m in ipairs(sendPending or {}) do if m:find('^P17:') then n=n+1 end end; return n end
+ local before=states()
+ check('/bh sync still sends the state',function() assert(slash('sync')); assert(states()==before+1,states()-before) end)
+ check('/bh and /bh tavern explain why there is no window',function()
+  assert(slash('')); assert(slash('tavern')); assert(STUB.count('Window unavailable: ')==2); assert(STUB.count('template unavailable')==3)
+ end)
  STUB.fire('PLAYER_DEAD')
  check('tracking continues without the UI',function() assert(db.deaths==1); assert(STUB.count('Event error')==1) end)
 end
@@ -127,6 +144,98 @@ S.throttle_retry=function()
   local got={}; for _,m in ipairs(STUB.sent) do local n=m:match('^F193:Roffel:warrior:(%d+)$'); if n then got[#got+1]=tonumber(n) end end
   assert(#got==8,#got..' of 8 arrived'); for i=1,8 do assert(got[i]==i,'out of order') end
  end)
+end
+
+-- H3: the server's view of time is delayed by up to 80 ms of network jitter,
+-- alternating, which shortens every other gap it sees. Waiting messages drain
+-- frame by frame, the moment budget returns, so this is where the 0.1 margin
+-- matters: with SEND_COST=1 this scenario gets rejections (checked by hand).
+S.throttle_jitter=function()
+ STUB.server.burst=10; STUB.server.jitter=function(n) return n%2==1 and 0.08 or 0 end
+ login()
+ for i=1,30 do flaskSend('F193:Roffel:warrior:'..i) end
+ local ok,err=STUB.run(30)
+ check('runs cleanly',function() assert(ok,err) end)
+ check('no send is rejected despite the jitter',function() assert(STUB.throttled==0,STUB.throttled..' rejected') end)
+ check('all 30 messages arrive, in order',function()
+  local got={}; for _,m in ipairs(STUB.sent) do local n=m:match('^F193:Roffel:warrior:(%d+)$'); if n then got[#got+1]=tonumber(n) end end
+  assert(#got==30,#got..' of 30 arrived'); for i=1,30 do assert(got[i]==i,'out of order') end
+ end)
+end
+
+-- H3: every return shape of the send API. Only a throttle result (3, possibly
+-- as the last value) is retried; success, old boolean results and no result
+-- are not, exactly as an untouched send would behave.
+S.send_results=function()
+ login()
+ local function try(name,reply,retried)
+  STUB.server.reply=reply; sendPending={}; sendBudget=10
+  flaskSend('F193:Roffel:warrior:1')
+  check(name,function() assert((#sendPending==1)==retried,#sendPending..' waiting') end)
+ end
+ try('result 0 (success) is not retried',function() return 0 end,false)
+ try('result 3 (throttled) is retried',function() return 3 end,true)
+ try('throttle as the last value (nil, 3) is retried',function() return nil,3 end,true)
+ try('old client true is not retried',function() return true end,false)
+ try('old client false is not retried',function() return false end,false)
+ try('no return value is not retried',function() end,false)
+end
+
+-- H3 queue edges: the 10th message of a one-frame burst, the 40-entry cap, and
+-- a roster change while messages are waiting.
+S.send_queue_edges=function()
+ STUB.server.burst=10
+ login()
+ local function arrived()
+  local got={}; for _,m in ipairs(STUB.sent) do local n=m:match('^F193:Roffel:warrior:(%d+)$'); if n then got[#got+1]=tonumber(n) end end; return got
+ end
+ for i=1,10 do flaskSend('F193:Roffel:warrior:'..i) end
+ check('a one-frame burst sends 9 at once and the 10th within 0.1 s',function()
+  assert(#arrived()==9,#arrived()); local ok,err=STUB.run(0.1); assert(ok,err)
+  assert(#arrived()==10,#arrived()); assert(STUB.sentAt[#STUB.sent]-STUB.sentAt[1]<=0.11); assert(STUB.throttled==0)
+ end)
+ STUB.run(12); STUB.sent={}; STUB.sentAt={}
+ for i=1,60 do flaskSend('F193:Roffel:warrior:'..i) end
+ check('the queue holds at most 40 messages and drops the oldest',function() assert(#sendPending==40,#sendPending) end)
+ local ok,err=STUB.run(50)
+ check('the rest arrive in order (1-9 at once, then 21-60)',function()
+  assert(ok,err); local got=arrived(); assert(#got==49,#got..' arrived')
+  for i=1,9 do assert(got[i]==i,'position '..i) end; for i=10,49 do assert(got[i]==i+11,'position '..i) end
+  assert(STUB.throttled==0,STUB.throttled)
+ end)
+ STUB.run(12); STUB.sent={}; STUB.sentAt={}
+ -- The snapshot stream may be using budget by now, so count what went at once.
+ for i=1,20 do flaskSend('F193:Roffel:warrior:'..i) end
+ local immediate=#arrived()
+ GetNumGroupMembers=function() return 3 end
+ STUB.units.party2={name='Stranger Danger',first='Stranger',last='Danger',class='MAGE',level=30}
+ STUB.fire('GROUP_ROSTER_UPDATE')
+ STUB.run(15)
+ check('a roster change discards waiting messages',function()
+  assert(immediate<20,'nothing was waiting'); assert(#sendPending==0,#sendPending); assert(#arrived()==immediate,(#arrived()-immediate)..' sent to the new group')
+ end)
+end
+
+-- C1 rate limiter: three errors in every frame for 10 minutes. Each must be
+-- logged regularly (none starved), sent to the error handler once, and the
+-- Diagnostics log must not be flooded. Drives fault() directly, frame by frame.
+S.fault_rate_limit=function()
+ login()
+ local lines={}
+ local logged=trace; trace=function(t) if t:find('^ERROR ') then local k=t:match('ERROR (%a)$') or '?'; lines[k]=(lines[k] or 0)+1 end; logged(t) end
+ for _=1,6000 do faultClock=faultClock+0.1; fault('A'); fault('B'); fault('C') end
+ check('no error is starved: each is logged about every 30 s',function()
+  for _,k in ipairs({'A','B','C'}) do assert((lines[k] or 0)>=19 and (lines[k] or 0)<=21,k..' logged '..tostring(lines[k])) end
+ end)
+ check("each distinct error reaches WoW's error handler once",function() assert(#STUB.errors==3,#STUB.errors) end)
+ check('chat notice at most once a minute',function() local n=STUB.count('Update error'); assert(n>=10 and n<=11,n) end)
+ local before=#STUB.errors
+ for i=1,1200 do faultClock=faultClock+0.1; fault('varying '..i) end
+ check('errors with changing text: at most one log line every 2 s, bounded memory',function()
+  assert(lines['?']>=55 and lines['?']<=61,lines['?']); assert(faultCount<=50,faultCount); assert(#STUB.errors-before==lines['?'])
+ end)
+ geterrorhandler=function() return function() error('handler broke') end end
+ check('a failing error handler cannot break fault()',function() assert(pcall(fault,'D')) end)
 end
 
 S[STUB.scenario]()

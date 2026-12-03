@@ -36,13 +36,13 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 ## Medium
 
 ### M1: Caught errors are invisible to error tools and disappear from Diagnostics
-- **Approval:** needed (Diagnostics output and error reporting change) · **Where:** `src/08_Chat.lua:3` (`trace`, 80-entry ring), `src/16_Diagnostics.lua:132`, `src/18_Events.lua:86` (OnEvent catch), `src/18_Events.lua` `fault()`
-- **Problem:** Caught errors only go to the trace ring. They share it with every RX/TX line, and a normal 15 s sync exchange adds several lines, so an error is pushed out within minutes. Players asked to "see Diagnostics" usually find nothing. Error tools such as BugSack/!BugGrabber never see these errors either.
-- **Proposed fix:** Keep a separate bounded error ring (for example the 20 most recent errors, each with a count and the playtime when first seen). Show it at the top of Diagnostics. Optionally also forward each distinct error once to `geterrorhandler()`, which is what ChatThrottleLib and DBM do.
+- **Approval:** needed (Diagnostics output and error reporting change) · **Where:** `src/08_Chat.lua:3` (`trace`, 80-entry ring), `src/16_Diagnostics.lua:132`, `src/18_Events.lua:104` (OnEvent catch), `src/18_Events.lua` `fault()`
+- **Problem:** Caught errors only go to the trace ring. They share it with every RX/TX line, and a normal 15 s sync exchange adds several lines, so an error is pushed out within minutes. Players asked to "see Diagnostics" usually find nothing. Since the review follow-up, update-loop errors also reach `geterrorhandler()` once per distinct error, so BugSack/!BugGrabber and `scriptErrors` see them. Event errors (the `OnEvent` catch) still go to the trace ring only.
+- **Proposed fix:** Keep a separate bounded error ring (for example the 20 most recent errors, each with a count and the playtime when first seen). Show it at the top of Diagnostics. Also forward each distinct event error once to `geterrorhandler()`, as `fault()` in `src/18_Events.lua` already does for the update loop (and as ChatThrottleLib and DBM do).
 - **Acceptance:** an error from 30 minutes ago, followed by heavy sync traffic, is still listed in Diagnostics.
 
 ### M2: Event errors print a chat line on every failing event
-- **Approval:** not needed (error path only) · **Where:** `src/18_Events.lua:86`
+- **Approval:** not needed (error path only) · **Where:** `src/18_Events.lua:104`
 - **Problem:** A persistent fault in `update()` (for example `refresh()`) prints "Event error; see Diagnostics." on every event that reaches it: zone changes, deaths, levels, roster updates and so on.
 - **Proposed fix:** Route the event catch through the same `fault()` rate limiter the update loop uses (move `fault` above both handlers). Keep the existing message text.
 - **Acceptance:** a scenario that fires 100 failing events in 10 s prints at most one notice. The first error is still traced.
@@ -61,7 +61,7 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Risk:** stale-cache bugs would weaken the privacy checks. Do it only together with in-game verification.
 
 ### M5: Window refresh re-renders portraits every 0.5 s and runs while hidden
-- **Approval:** not needed (output must stay identical) · **Where:** `src/18_Events.lua:22`, `src/14_UIRefresh.lua:9`, `src/15_RuntimeState.lua:1`
+- **Approval:** not needed (output must stay identical) · **Where:** `src/18_Events.lua:36`, `src/14_UIRefresh.lua:9`, `src/15_RuntimeState.lua:1`
 - **Problem:** While the window is open, `refresh()` runs every 0.5 s and calls `SetPortraitTexture` for both portraits, which renders a 3D model to a texture, and rebuilds every string. `update()` also calls `refresh()` on every event even when the window is hidden.
 - **Proposed fix:** Update portraits only when the unit changes (`UNIT_PORTRAIT_UPDATE`, or a roster change). Skip the full refresh while hidden, but still update the minimap launcher, which `refresh()` also desaturates (`src/14_UIRefresh.lua:24`). When the window is shown, refresh it once.
 - **Acceptance:** the visible output is unchanged in the `normal_session` scenario. The launcher state stays correct while the window is hidden.
@@ -82,13 +82,13 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Acceptance:** a scenario with these corrupt values logs in, refreshes and runs a heartbeat without any error. Valid saves load unchanged.
 
 ### M8: Roffel stops counting for up to 15 s after a roster update or `/reload`
-- **Approval:** needed (changes counting behavior and message timing) · **Where:** `src/18_Events.lua:64` (resets `receivedHost`), `src/08_Chat.lua:4` (`active()` requires `receivedHost`), `src/13_Sync.lua:18` (`P17:Q` only on the 15 s heartbeat)
+- **Approval:** needed (changes counting behavior and message timing) · **Where:** `src/18_Events.lua:82` (resets `receivedHost`), `src/08_Chat.lua:4` (`active()` requires `receivedHost`), `src/13_Sync.lua:18` (`P17:Q` only on the 15 s heartbeat)
 - **Problem:** After any `GROUP_ROSTER_UPDATE`, or after login or `/reload`, Roffel's `active()` stays false until the next host heartbeat, which can be up to 15 s away. Deaths, quests and level-ups in that window are not counted, and Flaskan and innkeeper requests are dropped.
 - **Proposed fix:** Send `P17:Q` immediately after a roster change and after login (rate-limited). Optionally keep the last known host state for a short grace period, until the host confirms or denies it.
 - **Acceptance:** in a two-client simulation, a quest turned in by Roffel 1 s after a roster update is counted.
 
 ### M9: Sync traffic is sent in groups larger than two
-- **Approval:** needed (changes what goes over the network). This limitation is already listed in the README. · **Where:** `src/08_Chat.lua:26`, `src/13_Sync.lua:9`
+- **Approval:** needed (changes what goes over the network). This limitation is already listed in the README. · **Where:** `src/08_Chat.lua:28`, `src/13_Sync.lua:9`
 - **Problem:** `flaskSend` and `send()` only refuse raids. In a 3–5 player party, heartbeat, snapshot and dialogue messages go to everyone's client.
 - **Proposed fix:** Send technical messages only when the verified pair is the whole group, using the same `partyChatAllowed()`-style check. Alternatively, use WHISPER to the verified partner, which also falls outside the instance throttle.
 - **Acceptance:** with `GetNumGroupMembers()==3`, no addon messages are sent. With 2 members, the traffic is identical to today.
@@ -110,16 +110,16 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Acceptance:** removing the final newline from a module makes `python build.py` fail with a clear message.
 
 ### L3: Dead and legacy state
-- **Approval:** not needed · **Where:** `src/04_TavernDialogue.lua:1` (`tavernElapsed`, only ever reset), `src/09_Tavern.lua:1` (`lastInn`, never read), `src/18_Events.lua:68` (`T191` only resets `tavernElapsed`), `src/15_RuntimeState.lua:7` (`db.timers.tavern` is persisted)
+- **Approval:** not needed · **Where:** `src/04_TavernDialogue.lua:1` (`tavernElapsed`, only ever reset), `src/09_Tavern.lua:1` (`lastInn`, never read), `src/18_Events.lua:86` (`T191` only resets `tavernElapsed`), `src/15_RuntimeState.lua:7` (`db.timers.tavern` is persisted)
 - **Proposed fix:** Remove them. Keep ignoring `T191` silently: drop the handler body but make sure an incoming `T191` still returns early and isn't parsed as stats. That frees 2 file-level locals.
 - **Acceptance:** all tests pass, and an incoming `T191` has no effect.
 
 ### L4: `/bh status` calls `GetBuildInfo()` without a guard
-- **Approval:** not needed · **Where:** `src/18_Events.lua:103`
+- **Approval:** not needed · **Where:** `src/18_Events.lua:123`
 - **Proposed fix:** Use `if GetBuildInfo then ... end`, as Diagnostics does.
 
 ### L5: An always-on per-frame loop instead of timers
-- **Approval:** not needed if all timings are kept · **Where:** `src/18_Events.lua:19-39`
+- **Approval:** not needed if all timings are kept · **Where:** `src/18_Events.lua:33-53`
 - **Problem:** Everything runs from one `OnUpdate` that fires every frame, even while the campaign is paused, the player is solo, or a loading screen is up. AceTimer uses `C_Timer.After` instead, and ChatThrottleLib hides its frame when idle.
 - **Proposed fix:** Move the 0.5 s and 15 s cadences to `C_Timer.NewTicker`, when it is available, with an OnUpdate fallback. Accrue playtime from `GetTime()` differences. Do this together with M3 and M4, otherwise the gain is small.
 - **Acceptance:** the same cadences, verified by the scenarios. No per-frame work while idle.

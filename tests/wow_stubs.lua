@@ -63,17 +63,28 @@ function StaticPopup_Show() return new('Frame') end
 function StaticPopup_Hide() end
 function StaticPopup_Visible() return false end
 function SendChatMessage(text,chan) STUB.chat[#STUB.chat+1]=tostring(chan)..': '..tostring(text) end
+-- WoW's error handler (what scriptErrors and BugSack hook). Records each error
+-- with the stack at the moment the handler runs, so a scenario can tell whether
+-- it ran where the error happened.
+STUB.errors={}
+function geterrorhandler() return function(e) STUB.errors[#STUB.errors+1]={err=tostring(e),stack=debug.traceback()} end end
 -- Addon messages. STUB.sent holds what the server accepted. Set STUB.server.burst
 -- to enforce the documented per-prefix throttle (burst N, regaining 1 per second
 -- of game time): over budget the send returns 3 (AddonMessageThrottle) and the
 -- message is lost, counted in STUB.throttled. Without it every send succeeds.
-STUB.now=0; STUB.throttled=0; STUB.sentAt={}; STUB.server={rate=1,last=0}
+-- STUB.server.jitter(n) delays the server's view of send n by that many seconds
+-- (network jitter). STUB.server.reply(text) replaces the API's return values
+-- (older clients and wrappers return other shapes); the message counts as sent.
+STUB.now=0; STUB.throttled=0; STUB.sentAt={}; STUB.server={rate=1,last=0,n=0}
 C_ChatInfo={
  RegisterAddonMessagePrefix=function() return true end,
  SendAddonMessage=function(prefix,text)
   local s=STUB.server
+  if s.reply then STUB.sent[#STUB.sent+1]=text; STUB.sentAt[#STUB.sent]=STUB.now; return s.reply(text) end
   if s.burst then
-   s.allow=math.min(s.burst,(s.allow or s.burst)+(STUB.now-s.last)*s.rate); s.last=STUB.now
+   s.n=s.n+1
+   local t=math.max(s.last,STUB.now+(s.jitter and s.jitter(s.n) or 0))
+   s.allow=math.min(s.burst,(s.allow or s.burst)+(t-s.last)*s.rate); s.last=t
    if s.allow<1 then STUB.throttled=STUB.throttled+1; return 3 end
    s.allow=s.allow-1
   end

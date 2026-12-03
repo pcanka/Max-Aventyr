@@ -144,11 +144,13 @@ local function trace(t) log[#log+1]=t; if #log>80 then table.remove(log,1) end e
 local function active() return db and db.active and not db.localPause and (flaskHost() or (identity('player')=='Roffel' and receivedHost and peerUnit() and (solo or IsInGroup()))) end
 -- Addon-message budget. The server gives each prefix a burst of 10 messages and
 -- regains 1 per second; a send over budget fails with AddonMessageThrottle and
--- the message is lost (warcraft.wiki.gg: C_ChatInfo.SendAddonMessage). Anything
--- the server would accept still goes out at once, exactly as before; the rest
--- waits in a short FIFO that sendPump() drains as budget returns, ahead of
--- snapshot rows. A throttle result puts the message back at the front.
--- SEND_COST keeps a 0.1 margin for clock jitter between client and server.
+-- the message is lost (warcraft.wiki.gg: C_ChatInfo.SendAddonMessage). The
+-- addon keeps the same budget: a message within it goes out at once, as before;
+-- the rest wait in a short FIFO that sendPump() drains as budget returns, ahead
+-- of snapshot rows. A throttle result puts the message back at the front.
+-- SEND_COST keeps a 0.1 margin for clock jitter between client and server, so a
+-- message sent with less than 1.1 left waits up to 0.1 s (for example the 10th
+-- of a burst sent in a single frame).
 local sendBudget,sendPending,SEND_COST=10,{},1.1
 local function lastValue(...) local n=select('#',...); if n>0 then return (select(n,...)) end end
 -- Current clients return Enum.SendAddonMessageResult (some as the last value), older ones a boolean.
@@ -836,16 +838,30 @@ local tick,heartbeat=0,0
 -- uncaught error here would repeat every frame and abort the remaining timers
 -- of that frame (sync queue, heartbeat, playtime, meals, achievements, Flaskan).
 -- Each periodic step runs protected; the work, its order and timing are
--- unchanged. Reports are rate-limited: the same error at most every 30 s, a
--- different one at most every 2 s, the chat notice at most once a minute.
-local faultText,faultWait,faultNotice=nil,0,0
+-- unchanged. fault() is the xpcall message handler, so it runs where the error
+-- happened: each distinct error goes once to WoW's error handler, with the real
+-- stack, so scriptErrors and BugSack still show it. Diagnostics log lines are
+-- rate-limited per error (each distinct error at most every 30 s, any error at
+-- most every 2 s), and the chat notice appears at most once a minute.
+local faultSeen,faultCount,faultClock,faultNext,faultNotice={},0,0,0,0
 local function fault(err)
  err=tostring(err)
- if faultWait>0 and (err==faultText or faultWait>28) then return end
- faultText,faultWait=err,30; trace('ERROR '..err)
- if faultNotice<=0 then faultNotice=60; msg('Update error; see Diagnostics.') end
+ local last=faultSeen[err]
+ if faultClock<faultNext or (last and faultClock-last<30) then return err end
+ if not last then
+  if faultCount>=50 then faultSeen,faultCount={},0 end
+  faultCount=faultCount+1
+  local handler=geterrorhandler and geterrorhandler(); if handler then pcall(handler,err) end
+ end
+ faultSeen[err]=faultClock; faultNext=faultClock+2; trace('ERROR '..err)
+ if faultClock>=faultNotice then faultNotice=faultClock+60; msg('Update error; see Diagnostics.') end
+ return err
 end
-local function guard(fn,...) local ok,err=pcall(fn,...); if not ok then fault(err) end end
+-- Lua 5.1's xpcall passes no arguments, so the step and its one argument are
+-- handed over in upvalues instead of a new closure every frame.
+local guardFn,guardArg
+local function guarded() return guardFn(guardArg) end
+local function guard(fn,arg) guardFn,guardArg=fn,arg; xpcall(guarded,fault) end
 local function onUpdate(elapsed)
  tick=tick+elapsed; heartbeat=heartbeat+elapsed
  guard(sendPump,elapsed)
@@ -864,20 +880,24 @@ local function onUpdate(elapsed)
 end
 f:SetScript('OnUpdate',function(_,elapsed)
  if not db then return end
- if faultWait>0 then faultWait=faultWait-elapsed end; if faultNotice>0 then faultNotice=faultNotice-elapsed end
- local ok,err=pcall(onUpdate,elapsed); if not ok then fault(err) end
+ faultClock=faultClock+elapsed
+ guard(onUpdate,elapsed)
 end)
 -- A window that fails half-way through construction would stay on screen and
 -- fail again on every refresh, event and slash command for the whole session.
--- Discard it so tracking, sync and dialogue keep working without the UI; the
--- error is re-raised so it is reported exactly as before. Only construction
--- counts: a complete window whose first refresh() fails is kept, as before.
+-- Discard it so tracking, sync, dialogue and the /bh commands keep working
+-- without the UI. Diagnostics lives in the window, so the error is printed in
+-- chat once (and again by /bh), then re-raised so it is reported as before.
+-- Only construction counts: a complete window whose first refresh() fails is
+-- kept, as before.
+local uiError
 local function buildSafely()
  local ok,err=pcall(build)
  if not ok then
   if ui then pcall(ui.Hide,ui) end
   if BrotherhoodLauncher then pcall(BrotherhoodLauncher.Hide,BrotherhoodLauncher) end
-  ui=nil
+  ui=nil; uiError=tostring(err)
+  msg('The window could not be built; /bh commands still work. Error: '..uiError)
   error(err,0)
  end
  refresh()
@@ -891,7 +911,7 @@ local function handleEvent(_,e,...)
   local reg=(C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) or RegisterAddonMessagePrefix; if reg then local ok,result=pcall(reg,PREFIX); trace('Prefix registration: '..tostring(ok)..' / '..tostring(result)) end
   if db.active then db.startLevel=db.startLevel or level() end; buildSafely(); update();  msg('v'..VERSION..' loaded. /bh'); return
  end
- if e=='GROUP_ROSTER_UPDATE' then partner=nil; receivedHost=false; snapshotKey=nil; snapshotQueue={}; incoming=nil; update(); return end
+ if e=='GROUP_ROSTER_UPDATE' then partner=nil; receivedHost=false; snapshotKey=nil; snapshotQueue={}; sendPending={}; incoming=nil; update(); return end
  if e=='CHAT_MSG_ADDON' then
   local p,m,c,s=...; if not(safe(p) and safe(m) and safe(c) and safe(s)) or p~=PREFIX or c~='PARTY' or type(m)~='string' or type(s)~='string' or #m>240 then return end
   if not IsInGroup() or IsInRaid() then return end
@@ -916,12 +936,14 @@ end
 f:SetScript('OnEvent',function(...) local ok,err=pcall(handleEvent,...); if not ok then trace('ERROR '..tostring(err)); msg('Event error; see Diagnostics.') end end)
 SLASH_BROTHERHOOD1='/bh'; SLASH_BROTHERHOOD2='/brotherhood'
 SlashCmdList.BROTHERHOOD=function(input)
- if not db or not ui then return end
+ -- Nothing to act on before login. Without a window (build failed), every
+ -- command still works; the window commands print the build error instead.
+ if not db or not (ui or uiError) then return end
  local cmd=(input or ''):lower():match('^%s*(.-)%s*$')
  if cmd=='help' then msg('/bh | /bh start | /bh pause | /bh sync | /bh status | /bh undo bosses/runs/epics/blames | /bh reset confirm | /bh tavern | /bh reminders | /bh joke | /bh flaskan | /bh complete | /bh meals on/off | /bh meal lunch 12:30 | /bh day 1/2/3')
  elseif cmd=='flaskan' then flask('general',true)
  elseif cmd=='joke' then innkeeper('general',false)
- elseif cmd=='tavern' then refresh(); ui:Show()
+ elseif cmd=='tavern' then if ui then refresh(); ui:Show() else msg('Window unavailable: '..uiError) end
  elseif cmd=='reminders' then db.reminders=not db.reminders; refresh(); msg(db.reminders and 'Reminders enabled.' or 'Reminders disabled.')
  elseif cmd=='complete' then if flaskHost() then if not dungeonComplete('manual') then msg('No uncounted dungeon visit.') end end
  elseif cmd=='meals on' or cmd=='meals off' then if flaskHost() then db.meals.enabled=cmd=='meals on'; msg('Meal reminders '..(db.meals.enabled and 'enabled' or 'disabled')) end
@@ -933,5 +955,5 @@ SlashCmdList.BROTHERHOOD=function(input)
  elseif cmd=='status' then local v,b,_,toc=GetBuildInfo(); msg(('Game %s build %s interface %s; schema %s'):format(v,b,toc,db.schema)); msg('Auto: level, death, quest; boss events when supported. Manual fallback available.'); msg('Partner: '..(partner and partner.name or 'none'))
  elseif cmd=='reset confirm' then if not flaskHost() then msg('Only the paladin can reset.'); return end; BrotherhoodDB=nil; init(); partner=nil; tavernElapsed=0; flaskElapsed=0; flaskCooldown=0; lastInn={}; page=1; snapshotKey=nil; snapshotQueue={}; update(); send(); msg('Campaign reset.')
  elseif cmd:match('^undo ') then if not active() then return end; local k=cmd:sub(6); if k=='runs' and not flaskHost() then return end; if k=='bosses' or k=='runs' or k=='epics' or k=='blames' then db[k]=math.max(0,db[k]-1); if k=='runs' then send() end; update() end
- else if ui:IsShown() then ui:Hide() else refresh(); ui:Show() end end
+ else if not ui then msg('Window unavailable: '..uiError) elseif ui:IsShown() then ui:Hide() else refresh(); ui:Show() end end
 end

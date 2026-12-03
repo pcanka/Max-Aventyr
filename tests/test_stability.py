@@ -7,9 +7,10 @@
    from loading in game. Checks: Core.lua compiles under 5.1, every global it
    touches is on an allowlist (catches a misspelled local that silently
    becomes a nil global), no 5.2+ library calls, and limit headroom.
-2. Fault-containment scenarios (tests/stability_scenarios.lua) driven through
-   a WoW API mock (tests/wow_stubs.lua): faults inside the per-frame update
-   handler and a UI that fails half-way through construction.
+2. Scenarios (tests/stability_scenarios.lua) driven through a WoW API mock
+   (tests/wow_stubs.lua): faults inside the per-frame update handler, a UI
+   that fails half-way through construction, and addon messages under a mock
+   server that enforces the per-prefix throttle.
 
 Usage: python tests/test_stability.py [--core PATH]
        LUA=/path/to/lua5.1 (and optionally LUAC=/path/to/luac5.1)
@@ -31,9 +32,9 @@ ALLOWED_READS = {
     'SendAddonMessage', 'SendChatMessage', 'SetPortraitTexture', 'SlashCmdList',
     'StaticPopupDialogs', 'StaticPopup_Hide', 'StaticPopup_Show', 'StaticPopup_Visible',
     'UIErrorsFrame', 'UIParent', 'UISpecialFrames', 'UnitAffectingCombat', 'UnitClass',
-    'UnitFullName', 'UnitLevel', 'UnitName', '_G', 'assert', 'date', 'error', 'ipairs',
-    'issecretvalue', 'math', 'pairs', 'pcall', 'print', 'select', 'table', 'tonumber', 'tostring',
-    'type',
+    'UnitFullName', 'UnitLevel', 'UnitName', '_G', 'assert', 'date', 'error', 'geterrorhandler',
+    'ipairs', 'issecretvalue', 'math', 'pairs', 'pcall', 'print', 'select', 'table', 'tonumber',
+    'tostring', 'type', 'xpcall',
 }
 ALLOWED_WRITES = {'BrotherhoodDB', 'SLASH_BROTHERHOOD1', 'SLASH_BROTHERHOOD2'}
 
@@ -46,8 +47,9 @@ NEWER_THAN_51 = [
 # Lua 5.1 compiler limits (luaconf.h / lparser.c) and the margin that triggers a warning.
 LIMITS = {'upvalues': (60, 55), 'locals': (200, 180), 'slots': (250, 230)}
 
-SCENARIOS = ['normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'partial_ui_build',
-             'small_campaign_timing', 'throttle_budget', 'throttle_retry']
+SCENARIOS = ['normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'fault_rate_limit',
+             'partial_ui_build', 'small_campaign_timing', 'throttle_budget', 'throttle_retry', 'throttle_jitter',
+             'send_results', 'send_queue_edges']
 
 results: list[tuple[str, str, str]] = []
 
@@ -107,23 +109,36 @@ def check_headroom(luac: str | None, core_file: str) -> None:
     if listing is None:
         record('SKIP', name, 'needs luac from Lua 5.1 (set LUAC)')
         return
-    worst = {'upvalues': (0, ''), 'slots': (0, '')}
-    for header, stats in re.findall(r'^((?:main|function) <[^>]+>).*\n(.*params.*)$', listing, re.M):
-        for key in worst:
+    worst = {'upvalues': (0, ''), 'locals': (0, ''), 'slots': (0, '')}
+    # One block per function: header, stats line, code, constants, locals, upvalues.
+    for block in re.split(r'^(?=(?:main|function) <)', listing, flags=re.M):
+        head = re.match(r'((?:main|function) <[^>]+>).*\n(.*params.*)', block)
+        if not head:
+            continue
+        header, stats = head.groups()
+        measured = {}
+        for key in ('upvalues', 'slots'):
             m = re.search(r'(\d+) ' + key, stats)
-            if m and int(m.group(1)) > worst[key][0]:
-                worst[key] = (int(m.group(1)), header)
-    # Active locals of the main chunk: those still in scope at its last instruction.
-    # Names may contain spaces, e.g. the internal "(for generator)" slots.
-    main_locals = re.search(r'^locals \(\d+\) for [^\n]*\n((?:\t\d+\t[^\t\n]+\t\d+\t\d+\n)+)', listing, re.M)
-    live = 0
-    if main_locals:
-        rows = [line.split('\t') for line in main_locals.group(1).strip('\n').split('\n')]
-        last = max(int(r[4]) for r in rows)
-        live = sum(1 for r in rows if int(r[4]) == last)
-    measured = {'upvalues': worst['upvalues'], 'locals': (live, 'main chunk'), 'slots': worst['slots']}
+            if m:
+                measured[key] = int(m.group(1))
+        # Most locals active at once. Rows are: index, name, startpc, endpc (exclusive);
+        # names may contain spaces, e.g. the internal "(for generator)" slots.
+        rows = re.search(r'^locals \(\d+\) for [^\n]*\n((?:\t\d+\t[^\t\n]+\t\d+\t\d+\n)*)', block, re.M)
+        if rows:
+            events = []
+            for line in rows.group(1).splitlines():
+                _, _, start, end = line.strip('\t').split('\t')
+                events += [(int(start), 1), (int(end), -1)]
+            active = peak = 0
+            for _, step in sorted(events):  # at equal pc an end (-1) sorts before a start
+                active += step
+                peak = max(peak, active)
+            measured['locals'] = peak
+        for key, value in measured.items():
+            if value > worst[key][0]:
+                worst[key] = (value, header)
     notes, warn = [], False
-    for key, (value, where) in measured.items():
+    for key, (value, where) in worst.items():
         limit, margin = LIMITS[key]
         notes.append(f'{key} {value}/{limit} ({where})')
         if value >= margin:
