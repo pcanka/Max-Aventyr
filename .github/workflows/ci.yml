@@ -1,0 +1,35 @@
+name: Brotherhood CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua runtime used by regression harness
+        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0
+      - name: Verify generated runtime matches modular source
+        run: python3 build.py --check
+      - name: Execute offline Lua regression tests
+        run: python3 test_logic.py
+      - name: Create addon install archive
+        run: |
+          mkdir -p dist/Brotherhood
+          cp Core.lua Brotherhood.toc Brotherhood_Camelot.toc README.md dist/Brotherhood/
+          cd dist
+          zip -qr Brotherhood-v1.12.8.zip Brotherhood
+      - name: Attach build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Brotherhood-v1.12.8
+          path: dist/Brotherhood-v1.12.8.zip
+          if-no-files-found: error

@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: Max Äventyr
+## Notes: LAN campaign, challenges and statistics
+## Version: 1.12.8
+## SavedVariablesPerCharacter: BrotherhoodDB
+Core.lua
