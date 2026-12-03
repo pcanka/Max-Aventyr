@@ -122,6 +122,7 @@ local function soloTests()
 end
 local function diagnostics()
  local out={'Brotherhood '..VERSION,'Host: '..tostring(flaskHost()),'Party chat allowed: '..tostring(partyChatAllowed()),'Active: '..tostring(active()),'Host status received: '..tostring(receivedHost),'Campaign rows: '..#missions,'Points: '..score()..' / '..totalPoints(),'Save schema: '..tostring(db.schema),'Snapshot ACK: '..tostring(snapshotAck)..' / '..snapshotSerial,'Queued messages: '..#snapshotQueue}
+ out[#out+1]='Send budget: '..math.floor(sendBudget)..' / 10, waiting: '..#sendPending
  if GetBuildInfo then local v,b,_,toc=GetBuildInfo(); out[#out+1]='Client: '..tostring(v)..' / '..tostring(b)..' / '..tostring(toc) end
  for _,k in ipairs({'UnitFullName','UnitClass','SendChatMessage','CreateFrame','GetTime'}) do out[#out+1]=k..': '..type(_G[k]) end
  out[#out+1]='Addon send API: '..type((C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage)

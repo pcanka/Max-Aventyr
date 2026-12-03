@@ -36,7 +36,10 @@ Both scripts accept `--core PATH` to test another `Core.lua` (for example an old
 | `corrupt_saved_value` | C1: `refresh()` and achievements fail on every run because of a corrupt saved value. The session keeps going, notices are rate-limited, and the complete window is kept. |
 | `flaskan_timer_fault` | C1: a failing Flaskan remark restarts its timer instead of retrying every frame. |
 | `partial_ui_build` | H1: a UI that fails partway through construction is discarded instead of failing on every refresh, event and slash command. |
+| `small_campaign_timing` | H3 control case: under the server throttle, a normal 11-row snapshot goes out exactly as before (13 messages, 0.5 s apart, none rejected). |
+| `throttle_budget` | H3: the largest campaign (41 rows) under the server throttle arrives complete, no send is rejected, and the heartbeat continues. |
+| `throttle_retry` | H3: with a server stricter than the local budget, rejected messages are retried in order instead of lost. |
 
-Run against the pre-fix `Core.lua`, 13 of these checks fail. Run against the current one, all pass.
+The mock server enforces the documented per-prefix throttle (`STUB.server.burst`, refilling at 1 per second of game time). Run against the pre-fix `Core.lua`, 16 of these checks fail. Run against the current one, all pass.
 
 To add a scenario, write a function `S.<name>` in `stability_scenarios.lua` and add the name to `SCENARIOS` in `test_stability.py`. If the code under test calls a WoW API the mock lacks, add it to `wow_stubs.lua`.

@@ -26,13 +26,14 @@ from lua_runner import TESTS, core_path, find_lua, find_luac, run_lua, text
 # deliberately. Anything else showing up is usually a typo of a local name.
 ALLOWED_READS = {
     'BrotherhoodDB', 'BrotherhoodLauncher', 'C_ChatInfo', 'CreateFrame', 'DEFAULT_CHAT_FRAME',
-    'GameTooltip', 'GetBuildInfo', 'GetInstanceInfo', 'GetNumGroupMembers', 'GetRealmName',
+    'Enum', 'GameTooltip', 'GetBuildInfo', 'GetInstanceInfo', 'GetNumGroupMembers', 'GetRealmName',
     'InCombatLockdown', 'IsInGroup', 'IsInRaid', 'Minimap', 'RegisterAddonMessagePrefix',
     'SendAddonMessage', 'SendChatMessage', 'SetPortraitTexture', 'SlashCmdList',
     'StaticPopupDialogs', 'StaticPopup_Hide', 'StaticPopup_Show', 'StaticPopup_Visible',
     'UIErrorsFrame', 'UIParent', 'UISpecialFrames', 'UnitAffectingCombat', 'UnitClass',
     'UnitFullName', 'UnitLevel', 'UnitName', '_G', 'assert', 'date', 'error', 'ipairs',
-    'issecretvalue', 'math', 'pairs', 'pcall', 'print', 'table', 'tonumber', 'tostring', 'type',
+    'issecretvalue', 'math', 'pairs', 'pcall', 'print', 'select', 'table', 'tonumber', 'tostring',
+    'type',
 }
 ALLOWED_WRITES = {'BrotherhoodDB', 'SLASH_BROTHERHOOD1', 'SLASH_BROTHERHOOD2'}
 
@@ -45,7 +46,8 @@ NEWER_THAN_51 = [
 # Lua 5.1 compiler limits (luaconf.h / lparser.c) and the margin that triggers a warning.
 LIMITS = {'upvalues': (60, 55), 'locals': (200, 180), 'slots': (250, 230)}
 
-SCENARIOS = ['normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'partial_ui_build']
+SCENARIOS = ['normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'partial_ui_build',
+             'small_campaign_timing', 'throttle_budget', 'throttle_retry']
 
 results: list[tuple[str, str, str]] = []
 

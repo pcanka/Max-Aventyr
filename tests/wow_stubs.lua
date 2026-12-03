@@ -63,9 +63,22 @@ function StaticPopup_Show() return new('Frame') end
 function StaticPopup_Hide() end
 function StaticPopup_Visible() return false end
 function SendChatMessage(text,chan) STUB.chat[#STUB.chat+1]=tostring(chan)..': '..tostring(text) end
+-- Addon messages. STUB.sent holds what the server accepted. Set STUB.server.burst
+-- to enforce the documented per-prefix throttle (burst N, regaining 1 per second
+-- of game time): over budget the send returns 3 (AddonMessageThrottle) and the
+-- message is lost, counted in STUB.throttled. Without it every send succeeds.
+STUB.now=0; STUB.throttled=0; STUB.sentAt={}; STUB.server={rate=1,last=0}
 C_ChatInfo={
  RegisterAddonMessagePrefix=function() return true end,
- SendAddonMessage=function(prefix,text) STUB.sent[#STUB.sent+1]=text; return 0 end,
+ SendAddonMessage=function(prefix,text)
+  local s=STUB.server
+  if s.burst then
+   s.allow=math.min(s.burst,(s.allow or s.burst)+(STUB.now-s.last)*s.rate); s.last=STUB.now
+   if s.allow<1 then STUB.throttled=STUB.throttled+1; return 3 end
+   s.allow=s.allow-1
+  end
+  STUB.sent[#STUB.sent+1]=text; STUB.sentAt[#STUB.sent]=STUB.now; return 0
+ end,
 }
 date=os.date
 print=function(...)
@@ -80,6 +93,7 @@ function STUB.run(seconds,step)
  step=step or 0.1
  local h=rawget(STUB.eventFrame,'__scripts').OnUpdate
  for _=1,math.floor(seconds/step+0.5) do
+  STUB.now=STUB.now+step
   local ok,err=pcall(h,STUB.eventFrame,step); if not ok then return false,err end
  end
  return true

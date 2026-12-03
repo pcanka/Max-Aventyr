@@ -80,5 +80,54 @@ S.partial_ui_build=function()
  check('tracking continues without the UI',function() assert(db.deaths==1); assert(STUB.count('Event error')==1) end)
 end
 
+-- H3 control: a normal 11-row campaign under the server throttle goes out
+-- exactly as before: 13 snapshot messages, one per 0.5 s tick, none rejected.
+S.small_campaign_timing=function()
+ STUB.server.burst=10
+ login(); db.active=true
+ STUB.run(15); local before=#STUB.sent
+ local ok,err=STUB.run(8)
+ check('runs cleanly',function() assert(ok,err) end)
+ check('11-row snapshot keeps its pace (13 messages, 0.5 s apart, none throttled)',function()
+  local at={}; for i=before+1,#STUB.sent do if STUB.sent[i]:find('^[BRE]191|') then at[#at+1]=STUB.sentAt[i] end end
+  assert(#at==13,#at); assert(STUB.throttled==0,STUB.throttled)
+  for i=2,#at do assert(math.abs(at[i]-at[i-1]-0.5)<0.01,'gap '..(at[i]-at[i-1])) end
+ end)
+end
+
+-- H3: the largest possible campaign (41 rows) under the server throttle arrives
+-- complete, no send is ever rejected, and the heartbeat keeps going.
+S.throttle_budget=function()
+ STUB.server.burst=10
+ login(); db.active=true
+ for i=1,30 do db.extra[i]={name='Extra zone '..i,day=1,level=33,kind='quest'} end; rebuildMissions()
+ local ok,err=STUB.run(80)
+ check('runs cleanly',function() assert(ok,err) end)
+ check('no send exceeds the server budget',function() assert(STUB.throttled==0,STUB.throttled..' rejected') end)
+ check('the 41-row snapshot arrives complete',function()
+  local rows,ended={},false
+  for _,m in ipairs(STUB.sent) do
+   local ix=m:match('^R191|1|(%d+)|'); if ix then rows[tonumber(ix)]=true end
+   if m=='E191|1' then ended=true end
+  end
+  for i=1,41 do assert(rows[i],'row '..i..' missing') end; assert(ended,'end marker missing')
+ end)
+ check('heartbeats still go out during the transfer',function() assert(STUB.sentCount('^P17:')>=5,STUB.sentCount('^P17:')) end)
+end
+
+-- H3: the server throttles harder than the local budget assumes. Rejected
+-- messages are retried in order instead of being lost.
+S.throttle_retry=function()
+ STUB.server.burst=3
+ login()
+ for i=1,8 do flaskSend('F193:Roffel:warrior:'..i) end
+ local ok,err=STUB.run(12)
+ check('runs cleanly',function() assert(ok,err) end)
+ check('all 8 messages arrive, in order',function()
+  local got={}; for _,m in ipairs(STUB.sent) do local n=m:match('^F193:Roffel:warrior:(%d+)$'); if n then got[#got+1]=tonumber(n) end end
+  assert(#got==8,#got..' of 8 arrived'); for i=1,8 do assert(got[i]==i,'out of order') end
+ end)
+end
+
 S[STUB.scenario]()
 STUB.report()

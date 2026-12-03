@@ -1,9 +1,9 @@
 # Stability TODO
 
-Open items from the [stability and performance review](STABILITY_REVIEW.md) (2026-12-03). Critical and High items that keep behavior identical are already fixed (see [CHANGELOG.md](../CHANGELOG.md)). This list holds:
+Open items from the [stability and performance review](STABILITY_REVIEW.md) (2026-12-03). C1, H1 and H3 are fixed, and H2 is mitigated (see [CHANGELOG.md](../CHANGELOG.md)). H4 was closed by the owner (see [Closed](#closed)). This list holds:
 
 - the **Medium** and **Low** items;
-- the **High** items whose fix would change what players see or what goes over the network. These are marked **needs approval**.
+- the rest of H2 (running the checks in CI). Like other changes to visible behavior, the network or the CI pipeline, it is marked **needs approval**.
 
 ## Rules for picking up an item
 
@@ -31,48 +31,18 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Proposed fix:** In both workflows, `sudo apt-get install -y lua5.1` (the package provides `lua5.1` and `luac5.1`), then run `LUA=lua5.1 LUAC=luac5.1 python3 tests/run_solo_tests.py` and `... python3 tests/test_stability.py` next to the existing steps. Keep the existing steps unchanged.
 - **Acceptance:** CI fails when `Core.lua` contains, say, `local x = 7 // 2` or a misspelled global. It passes on the current tree.
 
-### H3: Respect the addon-message throttle and stop the snapshot resend loop
-- **Severity:** High · **Approval:** needed (changes message pacing, retries and what Diagnostics shows) · **Where:** `src/08_Chat.lua:5-9` (`flaskSend`), `src/13_Sync.lua:8-20` (`send`, re-queue condition at line 13), `src/18_Events.lua:21` (queue drain)
-- **Problem:**
-  - **The throttle.** Modern clients give each prefix 10 messages, refilling at 1 per second (Warcraft Wiki, `C_ChatInfo.SendAddonMessage`). An over-budget send returns `Enum.SendAddonMessageResult.AddonMessageThrottle` (3) and the message is not sent.
-  - **The addon loses those messages.** `flaskSend` ignores the return value, so throttled messages are lost, and its trace logs `pcall`'s success flag rather than the result.
-  - **The snapshot exceeds the budget.** It sends n+2 messages, one every 0.5 s, right after the heartbeat has used 2 messages. From **15 rows** (11 base missions plus 4 extras) the tail is rejected. The partner discards the incomplete snapshot and never sends an ACK. The host then re-queues the full snapshot on every 15 s heartbeat for the rest of the session. That keeps the prefix budget exhausted, so Flaskan whispers (`F193`) and innkeeper relays to Roffel are dropped too.
-  - **Other triggers.** The same endless resend happens whenever no ACK can arrive: the partner has no addon, a different version (see H4), or fails identity verification.
-  - **Unverified.** It is not confirmed that WoW Forever enforces this throttle. Check it in game first (Diagnostics shows the `TX` lines).
-- **Proposed fix:**
-  1. Read the send result. Current clients return the enum, and some return it as the last value, so use `select(-1, ...)`. Older clients return a boolean. Log the result in the `TX` trace.
-  2. Keep a small budget so the addon never sends more than the server allows, modelled on ChatThrottleLib (`MAX_CPS`, `BURST`, priorities). Alternatively, embed ChatThrottleLib itself. On `AddonMessageThrottle`, keep the message at the head of the queue and retry later instead of dropping it.
-  3. Back off unacknowledged snapshots, for example doubling the resend interval up to 5 minutes and resetting on ACK, a key change or a roster change.
-  4. Optional: send the heartbeat state (`P17`) at NORMAL priority and the snapshot as BULK.
-- **Acceptance:**
-  - Under a stub that enforces 10 messages plus 1 per second, a 41-row snapshot completes and is acknowledged.
-  - With no partner reply, traffic falls below 1 message per minute after back-off.
-  - No message is lost because of a throttle result.
-  - Existing tests still pass.
-
-### H4: Protocol version handshake
-- **Severity:** High · **Approval:** needed (new wire message plus a visible warning). The README already plans this for v1.12.9. · **Where:** `src/10_Flaskan.lua:87,102-103` (index-based `F193`), `src/13_Sync.lua` (snapshot assumes identical base missions), `src/01_Version.lua`
-- **Problem:** Flaskan lines travel as category plus index, and snapshots assume the same base mission list. With mismatched builds the partner silently shows the wrong line or nothing, or rejects every snapshot, which also feeds H3's resend loop. Neither player gets any hint.
-- **Proposed fix:** Add a protocol number, separate from the display version, to the heartbeat. Use a new optional message (for example `V1:<protocol>:<version>`) so older builds simply ignore it, the way BigWigs uses `Q^`/`V^` and Questie floors `commMessageVersion`. On a mismatch:
-  - show one local warning per session, naming both versions;
-  - stop sending index-based dialogue and snapshots to that partner;
-  - show the state in `/bh status` and in Diagnostics.
-- **Acceptance:**
-  - Two simulated clients on different protocol numbers each print exactly one warning per session and exchange no `F193`/`R191` messages.
-  - Same-version clients behave exactly as today.
-
 ---
 
 ## Medium
 
 ### M1: Caught errors are invisible to error tools and disappear from Diagnostics
-- **Approval:** needed (Diagnostics output and error reporting change) · **Where:** `src/08_Chat.lua:3` (`trace`, 80-entry ring), `src/16_Diagnostics.lua:131`, `src/18_Events.lua:85` (OnEvent catch), `src/18_Events.lua` `fault()`
+- **Approval:** needed (Diagnostics output and error reporting change) · **Where:** `src/08_Chat.lua:3` (`trace`, 80-entry ring), `src/16_Diagnostics.lua:132`, `src/18_Events.lua:86` (OnEvent catch), `src/18_Events.lua` `fault()`
 - **Problem:** Caught errors only go to the trace ring. They share it with every RX/TX line, and a normal 15 s sync exchange adds several lines, so an error is pushed out within minutes. Players asked to "see Diagnostics" usually find nothing. Error tools such as BugSack/!BugGrabber never see these errors either.
 - **Proposed fix:** Keep a separate bounded error ring (for example the 20 most recent errors, each with a count and the playtime when first seen). Show it at the top of Diagnostics. Optionally also forward each distinct error once to `geterrorhandler()`, which is what ChatThrottleLib and DBM do.
 - **Acceptance:** an error from 30 minutes ago, followed by heavy sync traffic, is still listed in Diagnostics.
 
 ### M2: Event errors print a chat line on every failing event
-- **Approval:** not needed (error path only) · **Where:** `src/18_Events.lua:85`
+- **Approval:** not needed (error path only) · **Where:** `src/18_Events.lua:86`
 - **Problem:** A persistent fault in `update()` (for example `refresh()`) prints "Event error; see Diagnostics." on every event that reaches it: zone changes, deaths, levels, roster updates and so on.
 - **Proposed fix:** Route the event catch through the same `fault()` rate limiter the update loop uses (move `fault` above both handlers). Keep the existing message text.
 - **Acceptance:** a scenario that fires 100 failing events in 10 s prints at most one notice. The first error is still traced.
@@ -91,7 +61,7 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Risk:** stale-cache bugs would weaken the privacy checks. Do it only together with in-game verification.
 
 ### M5: Window refresh re-renders portraits every 0.5 s and runs while hidden
-- **Approval:** not needed (output must stay identical) · **Where:** `src/18_Events.lua:21`, `src/14_UIRefresh.lua:9`, `src/15_RuntimeState.lua:1`
+- **Approval:** not needed (output must stay identical) · **Where:** `src/18_Events.lua:22`, `src/14_UIRefresh.lua:9`, `src/15_RuntimeState.lua:1`
 - **Problem:** While the window is open, `refresh()` runs every 0.5 s and calls `SetPortraitTexture` for both portraits, which renders a 3D model to a texture, and rebuilds every string. `update()` also calls `refresh()` on every event even when the window is hidden.
 - **Proposed fix:** Update portraits only when the unit changes (`UNIT_PORTRAIT_UPDATE`, or a roster change). Skip the full refresh while hidden, but still update the minimap launcher, which `refresh()` also desaturates (`src/14_UIRefresh.lua:24`). When the window is shown, refresh it once.
 - **Acceptance:** the visible output is unchanged in the `normal_session` scenario. The launcher state stays correct while the window is hidden.
@@ -112,13 +82,13 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Acceptance:** a scenario with these corrupt values logs in, refreshes and runs a heartbeat without any error. Valid saves load unchanged.
 
 ### M8: Roffel stops counting for up to 15 s after a roster update or `/reload`
-- **Approval:** needed (changes counting behavior and message timing) · **Where:** `src/18_Events.lua:63` (resets `receivedHost`), `src/08_Chat.lua:4` (`active()` requires `receivedHost`), `src/13_Sync.lua:18` (`P17:Q` only on the 15 s heartbeat)
+- **Approval:** needed (changes counting behavior and message timing) · **Where:** `src/18_Events.lua:64` (resets `receivedHost`), `src/08_Chat.lua:4` (`active()` requires `receivedHost`), `src/13_Sync.lua:18` (`P17:Q` only on the 15 s heartbeat)
 - **Problem:** After any `GROUP_ROSTER_UPDATE`, or after login or `/reload`, Roffel's `active()` stays false until the next host heartbeat, which can be up to 15 s away. Deaths, quests and level-ups in that window are not counted, and Flaskan and innkeeper requests are dropped.
 - **Proposed fix:** Send `P17:Q` immediately after a roster change and after login (rate-limited). Optionally keep the last known host state for a short grace period, until the host confirms or denies it.
 - **Acceptance:** in a two-client simulation, a quest turned in by Roffel 1 s after a roster update is counted.
 
 ### M9: Sync traffic is sent in groups larger than two
-- **Approval:** needed (changes what goes over the network). This limitation is already listed in the README. · **Where:** `src/08_Chat.lua:7`, `src/13_Sync.lua:9`
+- **Approval:** needed (changes what goes over the network). This limitation is already listed in the README. · **Where:** `src/08_Chat.lua:26`, `src/13_Sync.lua:9`
 - **Problem:** `flaskSend` and `send()` only refuse raids. In a 3–5 player party, heartbeat, snapshot and dialogue messages go to everyone's client.
 - **Proposed fix:** Send technical messages only when the verified pair is the whole group, using the same `partyChatAllowed()`-style check. Alternatively, use WHISPER to the verified partner, which also falls outside the instance throttle.
 - **Acceptance:** with `GetNumGroupMembers()==3`, no addon messages are sent. With 2 members, the traffic is identical to today.
@@ -140,16 +110,16 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Acceptance:** removing the final newline from a module makes `python build.py` fail with a clear message.
 
 ### L3: Dead and legacy state
-- **Approval:** not needed · **Where:** `src/04_TavernDialogue.lua:1` (`tavernElapsed`, only ever reset), `src/09_Tavern.lua:1` (`lastInn`, never read), `src/18_Events.lua:67` (`T191` only resets `tavernElapsed`), `src/15_RuntimeState.lua:7` (`db.timers.tavern` is persisted)
+- **Approval:** not needed · **Where:** `src/04_TavernDialogue.lua:1` (`tavernElapsed`, only ever reset), `src/09_Tavern.lua:1` (`lastInn`, never read), `src/18_Events.lua:68` (`T191` only resets `tavernElapsed`), `src/15_RuntimeState.lua:7` (`db.timers.tavern` is persisted)
 - **Proposed fix:** Remove them. Keep ignoring `T191` silently: drop the handler body but make sure an incoming `T191` still returns early and isn't parsed as stats. That frees 2 file-level locals.
 - **Acceptance:** all tests pass, and an incoming `T191` has no effect.
 
 ### L4: `/bh status` calls `GetBuildInfo()` without a guard
-- **Approval:** not needed · **Where:** `src/18_Events.lua:102`
+- **Approval:** not needed · **Where:** `src/18_Events.lua:103`
 - **Proposed fix:** Use `if GetBuildInfo then ... end`, as Diagnostics does.
 
 ### L5: An always-on per-frame loop instead of timers
-- **Approval:** not needed if all timings are kept · **Where:** `src/18_Events.lua:19-38`
+- **Approval:** not needed if all timings are kept · **Where:** `src/18_Events.lua:19-39`
 - **Problem:** Everything runs from one `OnUpdate` that fires every frame, even while the campaign is paused, the player is solo, or a loading screen is up. AceTimer uses `C_Timer.After` instead, and ChatThrottleLib hides its frame when idle.
 - **Proposed fix:** Move the 0.5 s and 15 s cadences to `C_Timer.NewTicker`, when it is available, with an OnUpdate fallback. Accrue playtime from `GetTime()` differences. Do this together with M3 and M4, otherwise the gain is small.
 - **Acceptance:** the same cadences, verified by the scenarios. No per-frame work while idle.
@@ -163,3 +133,16 @@ Line numbers refer to `src/` as of commit `stability/architecture-review`.
 - **Approval:** owner decision · **Where:** `src/01_Version.lua`, both `.toc` files, `.github/workflows/ci.yml` (hard-coded `v1.12.8` artifact name)
 - **Problem:** This branch changes `Core.lua` but still reports v1.12.8, the same as the published prerelease. The wire format is unchanged, so mixing it with 1.12.8 is safe, but bug reports would be ambiguous.
 - **Proposed fix:** Pick the next version when this is released, for example by bumping all four places together. The release workflow checks that they match.
+
+### L8: Unacknowledged snapshots are resent every 15 s for the whole session
+- **Approval:** needed (changes what goes over the network) · **Where:** `src/13_Sync.lua:13` (re-queue condition)
+- **Problem:** If the partner never acknowledges, the host queues the full snapshot again on every heartbeat for the rest of the session. That happens when the partner has no addon or fails the identity check. Since H3 this stays within the message budget, and state and dialogue messages go first, so it no longer harms anything. It is still about 1 message per second of pointless traffic.
+- **Proposed fix:** Back off unacknowledged snapshots: double the resend interval up to 5 minutes, and reset it on an ACK, a campaign change or a roster change.
+- **Acceptance:** with no partner reply, traffic falls below 1 message per minute after back-off. A partner who joins later still gets the snapshot within one heartbeat of the roster change.
+
+---
+
+## Closed
+
+### H4: Protocol version handshake: won't fix (owner decision, 2026-12-03)
+Only the two known players use the addon, so a version mismatch is very unlikely. If one does happen, the effects are the wrong Flaskan line or snapshots that never apply. Both players running the same release is the documented requirement (README).

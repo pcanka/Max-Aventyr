@@ -18,7 +18,8 @@ end
 local function guard(fn,...) local ok,err=pcall(fn,...); if not ok then fault(err) end end
 local function onUpdate(elapsed)
  tick=tick+elapsed; heartbeat=heartbeat+elapsed
- if tick>=0.5 then tick=0; guard(dungeonPopupTick); if #snapshotQueue>0 then guard(flaskSend,table.remove(snapshotQueue,1)) end; if ui and ui:IsShown() then guard(refresh) end end
+ guard(sendPump,elapsed)
+ if tick>=0.5 then tick=0; guard(dungeonPopupTick); if #snapshotQueue>0 and sendReady() then guard(flaskSend,table.remove(snapshotQueue,1)) end; if ui and ui:IsShown() then guard(refresh) end end
  if heartbeat>=15 then heartbeat=0; guard(send) end
  if not active() then return end
  db.playtime=db.playtime+elapsed

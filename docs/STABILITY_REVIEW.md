@@ -9,11 +9,11 @@ Branch `stability/architecture-review`, reviewed 2026-12-03. The question was wh
 | Severity | Found | Fixed now | In TODO |
 | --- | --- | --- | --- |
 | Critical | 1 | 1 | 0 |
-| High | 4 | 1 fixed, 1 mitigated | 3 (all need approval: H2 CI wiring, H3, H4) |
+| High | 4 | 2 fixed (H1, H3), 1 mitigated (H2) | 1 needs approval (H2 CI wiring). H4 closed as won't fix by the owner. |
 | Medium | 9 | 0 | 9 |
-| Low | 7 | 0 | 7 |
+| Low | 8 | 0 | 8 |
 
-The codebase is in better shape than most hobby addons. Buffers are bounded, every wire field is validated, privacy is fail-closed, event handlers are protected, and no global variable leaks out. The one structural weakness was the per-frame update loop. It was the only entry point with no error protection, so any single unexpected value would have repeated as an error every frame for the rest of the session. That is fixed (C1). The biggest remaining risk is network behavior (H3), which needs your approval because the fix changes how messages go out.
+The codebase is in better shape than most hobby addons. Buffers are bounded, every wire field is validated, privacy is fail-closed, event handlers are protected, and no global variable leaks out. The one structural weakness was the per-frame update loop. It was the only entry point with no error protection, so any single unexpected value would have repeated as an error every frame for the rest of the session. That is fixed (C1). The biggest network risk was sending past the server's message budget. That is fixed too (H3), with the owner's approval.
 
 ## Architecture in brief
 
@@ -22,7 +22,8 @@ The codebase is in better shape than most hobby addons. Buffers are bounded, eve
 ```
 CreateFrame('Frame') ──┬─ OnEvent  → pcall(handleEvent)                        [protected before this review]
                        └─ OnUpdate → every frame                               [protected now: C1]
-                             ├─ every 0.5 s: dungeon popup · 1 queued snapshot message · refresh() if window open
+                             ├─ every frame: regain send budget, send waiting messages     [new: H3]
+                             ├─ every 0.5 s: dungeon popup · 1 queued snapshot message if budget allows · refresh() if window open
                              ├─ every 15 s : send() heartbeat (P17 state, stats, snapshot re-queue)
                              └─ while campaign active: playtime · innkeeper timers · meal check (15 s)
                                                        achievements (15 s) · Flaskan random timer
@@ -50,9 +51,9 @@ CreateFrame('Frame') ──┬─ OnEvent  → pcall(handleEvent)               
 | Every frame (60–144 Hz) | Roughly 9–15 cheap C API calls for identity checks (`active()`, `flaskHost()`, `peerUnit()`). On the host, one small table allocation in `innTick` (M3). Now also 2 `pcall`s (C1, negligible). |
 | Every 0.5 s | Popup check and one queued message. With the window open: a full `refresh()`, including two `SetPortraitTexture` calls (M5). |
 | Every 15 s | Heartbeat: 2 addon messages from the host and 1–2 from the partner, plus achievements, plus the meal check. |
-| On change | Snapshot burst of up to 43 messages at 2 per second (H3). |
+| On change | Snapshot burst of up to 43 messages: 2 per second while budget lasts, then 1 per second (H3). |
 
-There are no leaks, and the steady-state CPU and garbage cost is small. Performance items are therefore Medium. The real long-session risks were fault amplification (C1) and network behavior (H3).
+There are no leaks, and the steady-state CPU and garbage cost is small. Performance items are therefore Medium. The real long-session risks were fault amplification (C1) and network behavior (H3). Both are fixed.
 
 ## Comparison with established addons
 
@@ -60,8 +61,8 @@ There are no leaks, and the steady-state CPU and garbage cost is small. Performa
 | --- | --- | --- | --- | --- |
 | Error isolation | `pcall` around events and sends. The update loop was unprotected (fixed in C1). Errors go to an internal log only. | CallbackHandler dispatches handlers through `securecallfunction`. ChatThrottleLib wraps sends in `xpcall(..., geterrorhandler())`. | DBM is reported to use `xpcall(v, geterrorhandler())` in `ADDON_LOADED`¹ | `pcall` around `OnCommReceived`. |
 | Timers | One always-on per-frame `OnUpdate`. | AceTimer uses `C_Timer.After` with a 0.01 s minimum, drift compensation and no OnUpdate. ChatThrottleLib's frame hides itself when its queues are empty. | Scheduler-based. BigWigs debounces with `C_Timer.NewTimer`¹. | `C_Timer.After` and `C_Timer.NewTicker` stagger broadcasts. |
-| Comms throttling | Fixed 2 messages/s for snapshots. The API result is ignored, so a throttled message is lost (H3). | ChatThrottleLib: `MAX_CPS=800`, `BURST=4000`, `MSG_OVERHEAD=40`. Three priorities with round-robin. Maps `Enum.SendAddonMessageResult` and re-queues on `AddonMessageThrottle`. | BigWigs retries a throttled send after 3 s¹. DBM rate-limits per target (1 s) and per timer request (10 s). | AceComm on top of ChatThrottleLib. Sheds load above 15 group members. |
-| Version negotiation | None (H4). | Not applicable (libraries). | BigWigs sends an integer version plus hash in `Q^`/`V^` messages and warns when out of date. DBM sends `DBMSyncProtocol` with every sync. | `commMessageVersion` with a floor comparison. Incompatible versions are dropped with a warning once per session. |
+| Comms throttling | Before: a fixed 2 messages/s for snapshots, with the API result ignored, so throttled messages were lost. Now (H3): a budget of 10 that refills at 1 per second, with a 0.1 margin. Messages are re-queued on `AddonMessageThrottle`, and state and dialogue go before snapshot rows. | ChatThrottleLib: `MAX_CPS=800`, `BURST=4000`, `MSG_OVERHEAD=40`. Three priorities with round-robin. Maps `Enum.SendAddonMessageResult` and re-queues on `AddonMessageThrottle`. | BigWigs retries a throttled send after 3 s¹. DBM rate-limits per target (1 s) and per timer request (10 s). | AceComm on top of ChatThrottleLib. Sheds load above 15 group members. |
+| Version negotiation | None. Not needed for two known players (H4 closed). | Not applicable (libraries). | BigWigs sends an integer version plus hash in `Q^`/`V^` messages and warns when out of date. DBM sends `DBMSyncProtocol` with every sync. | `commMessageVersion` with a floor comparison. Incompatible versions are dropped with a warning once per session. |
 | Large state transfer | Own chunk protocol with a serial number, bounds, atomic apply and an ACK. | AceComm splits into 254-byte multipart chunks. Its spool has no timeout (an open TODO in its source). | Not applicable. | Splits quest logs into about 200-byte blocks on a ticker. |
 | SavedVariables | Explicit per-field validation, plus schema 1 and ad-hoc content flags. | AceDB applies defaults and strips them at `PLAYER_LOGOUT`. It only validates profile keys. | Not reviewed. | Numbered migrations (`Migration.lua`, `migrationVersion`). |
 | Sender trust | Verified partner only, with an exact name form and a class check. | Not applicable. | `Ambiguate` plus a channel filter¹. | Drops group messages from non-members. |
@@ -71,8 +72,8 @@ There are no leaks, and the steady-state CPU and garbage cost is small. Performa
 **What this means for Max Äventyr.** Its validation and trust model are at least as strict as the established addons. Its gaps are the ones those addons solved years ago:
 
 - **Error containment in the update loop.** Fixed in C1.
-- **Respecting the server's message budget.** H3, using ChatThrottleLib's design.
-- **Protocol version negotiation.** H4, using the BigWigs/Questie pattern.
+- **Respecting the server's message budget.** Fixed in H3, following ChatThrottleLib's design.
+- **Protocol version negotiation.** Not needed for this two-player addon (H4 closed).
 - **Timers instead of an always-on frame.** L5, using AceTimer's design.
 
 Sources: [ChatThrottleLib.lua](https://github.com/WoWUIDev/Ace3/blob/master/AceComm-3.0/ChatThrottleLib.lua), [AceComm-3.0.lua](https://github.com/WoWUIDev/Ace3/blob/master/AceComm-3.0/AceComm-3.0.lua), [CallbackHandler-1.0.lua](https://github.com/WoWUIDev/Ace3/blob/master/CallbackHandler-1.0/CallbackHandler-1.0.lua), [AceTimer-3.0.lua](https://github.com/WoWUIDev/Ace3/blob/master/AceTimer-3.0/AceTimer-3.0.lua), [AceDB-3.0.lua](https://github.com/WoWUIDev/Ace3/blob/master/AceDB-3.0/AceDB-3.0.lua), [BigWigs Loader.lua](https://github.com/BigWigsMods/BigWigs/blob/master/Loader.lua), [DBM-Core.lua](https://github.com/DeadlyBossMods/DeadlyBossMods/blob/master/DBM-Core/DBM-Core.lua), [QuestieComms.lua](https://github.com/Questie/Questie/blob/master/Modules/Network/QuestieComms.lua), [Questie Migration.lua](https://github.com/Questie/Questie/blob/master/Modules/Migration.lua), and the [Warcraft Wiki page for C_ChatInfo.SendAddonMessage](https://warcraft.wiki.gg/wiki/API_C_ChatInfo.SendAddonMessage) (throttle rules and result codes).
@@ -105,7 +106,7 @@ Plausible triggers include an unexpected API return on the not-yet-verified WoW 
 **H2: Nothing tests the game's Lua 5.1.** Status: **mitigated**, with CI wiring in TODO (needs approval).
 `.github/workflows/ci.yml` and `test_logic.py`. CI runs the tests on Lua 5.4, while the client embeds Lua 5.1. On 5.4, functions can have up to 255 upvalues, and newer syntax and library functions exist. `soloTests()` already uses **50 of Lua 5.1's 60 upvalues**. A few more test lines there, or one 5.4-only construct, would make `Core.lua` fail to compile in game, so the addon would not load at all, while CI stayed green. **Mitigation:** `tests/test_stability.py` checks four things: it compiles under 5.1, uses only allowlisted globals (which catches typos that become nil globals), contains no 5.2+ library calls, and stays within the compiler limits. `tests/run_solo_tests.py` runs the existing suite under 5.1. Wiring these into CI is in the TODO list.
 
-**H3: Sends ignore the per-prefix throttle and the API result, so snapshot sync can livelock.** Status: **TODO (needs approval)**.
+**H3: Sends ignore the per-prefix throttle and the API result, so snapshot sync can livelock.** Status: **fixed** (approved by the owner, 2026-12-03).
 `src/08_Chat.lua:5-9` `flaskSend()` and `src/13_Sync.lua:8-20` `send()`.
 
 - **The documented throttle.** Modern clients (retail since 10.2.7, Classic since 4.4.0) give each prefix **10 messages, refilling at 1 per second**. When that runs out, `SendAddonMessage` returns `AddonMessageThrottle` and the message is not sent.
@@ -114,14 +115,28 @@ Plausible triggers include an unexpected API return on the not-yet-verified WoW 
 - **The result is a livelock.** The host re-sends the whole snapshot every 15 s for the rest of the session. That traffic also starves Flaskan whispers and innkeeper relays to Roffel, which use the same prefix.
 - **The same loop runs whenever no ACK can arrive:** the partner lacks the addon, runs a different version, or fails the identity check (Roffel's name format is not yet live-verified).
 
-Whether WoW Forever enforces this throttle is unverified. **Proposed:** a ChatThrottleLib-style budget (or ChatThrottleLib itself), a re-queue on `AddonMessageThrottle`, and a back-off after unanswered snapshots. Details in [TODO.md](TODO.md).
+Whether WoW Forever enforces this throttle is unverified.
 
-**H4: No protocol version negotiation.** Status: **TODO (needs approval)**. The README already plans this for v1.12.9.
-Dialogue is sent as a category plus a numeric index (`F193`), and snapshots assume identical base missions. Mismatched builds silently show the wrong Flaskan line or nothing at all, or reject snapshots forever. That is the H3 loop again, with no hint to the players. **Proposed:** a version/protocol handshake like BigWigs and Questie, with a single local warning. Details in [TODO.md](TODO.md).
+**Fix** (`src/08_Chat.lua`, `src/18_Events.lua`, plus a Diagnostics line in `src/16_Diagnostics.lua`):
+- **Local budget.** The addon tracks the same budget as the server: 10 messages, refilling at 1 per second. A message needs 1.1 of budget, leaving 0.1 as a margin for clock jitter.
+- **Normal case unchanged.** Any message the server would accept still goes out at once, exactly as before.
+- **Over budget.** A message waits in a short first-in-first-out queue (at most 40 entries) that empties as budget returns. Snapshot rows only go out when nothing else is waiting.
+- **Server says no.** If the server still returns `AddonMessageThrottle`, the message goes back to the front of the queue instead of being lost.
+- **Diagnostics.** The `TX` trace now shows the send result code, and Diagnostics shows the current budget and queue length.
+
+**What players notice:**
+- **Normal 11-row campaign:** the snapshot goes out at exactly the same pace as before (checked by a control scenario).
+- **Larger campaigns:** the snapshot takes longer, up to about 40 s for 41 rows, but now arrives complete.
+- **Busy moments:** dialogue may be delayed by about a second rather than lost.
+
+The resend of snapshots that are never acknowledged remains as L8 (needs approval). It now stays within budget.
+
+**H4: No protocol version negotiation.** Status: **closed, won't fix** (owner decision, 2026-12-03).
+Dialogue is sent as a category plus a numeric index (`F193`), and snapshots assume identical base missions. With mismatched builds the partner would show the wrong Flaskan line or nothing at all, or keep rejecting snapshots. Only the two known players use the addon, and the README requires both to run the same release, so a mismatch is very unlikely. A handshake is not worth the extra protocol.
 
 ### Medium and Low
 
-All Medium and Low findings (M1–M9, L1–L7) are written up in [TODO.md](TODO.md) with location, impact, proposed fix and acceptance criteria. In short:
+All Medium and Low findings (M1–M9, L1–L8) are written up in [TODO.md](TODO.md) with location, impact, proposed fix and acceptance criteria. In short:
 
 | ID | Sev. | Finding | Approval |
 | --- | --- | --- | --- |
@@ -141,10 +156,11 @@ All Medium and Low findings (M1–M9, L1–L7) are written up in [TODO.md](TODO.
 | L5 | Low | Always-on OnUpdate instead of timers (the AceTimer and ChatThrottleLib pattern) | not needed |
 | L6 | Low | Hand-maintained `content11x` flags instead of numbered migrations (Questie pattern) | not needed |
 | L7 | Low | This build still reports v1.12.8 even though `Core.lua` differs from the published prerelease | owner decision |
+| L8 | Low | Unacknowledged snapshots are still resent every 15 s (now within budget) | needed |
 
 ## Changelog
 
-See [CHANGELOG.md](../CHANGELOG.md). Fixed: **C1** and **H1**. Mitigated: **H2** (offline Lua 5.1 guard).
+See [CHANGELOG.md](../CHANGELOG.md). Fixed: **C1**, **H1** and **H3**. Mitigated: **H2** (offline Lua 5.1 guard). Closed: **H4** (won't fix).
 
 ## Verification
 
@@ -152,9 +168,9 @@ See [CHANGELOG.md](../CHANGELOG.md). Fixed: **C1** and **H1**. Mitigated: **H2**
 | --- | --- |
 | `python build.py --check` | PASS: `Core.lua` matches the sources byte-for-byte |
 | Existing solo tests under Lua 5.1.5 (`tests/run_solo_tests.py`, same harness as `test_logic.py`) | PASS, 27 of 27, before and after the changes |
-| `tests/test_stability.py` under Lua 5.1.5 | PASS, 27 of 27 checks |
-| Same suite against the pre-fix `Core.lua` (`--core`) | 13 checks FAIL, one on every defect each scenario targets. The control scenario passes on both. |
-| Lua 5.1 headroom after the changes | 50/60 upvalues (`soloTests`), 119/200 live locals in the main chunk, 123/250 registers |
+| `tests/test_stability.py` under Lua 5.1.5 | PASS, 35 of 35 checks |
+| Same suite against the pre-fix `Core.lua` (`--core`) | 16 checks FAIL, one on every defect each scenario targets. For example, 33 messages are rejected and the snapshot breaks at row 15. Both control scenarios (`normal_session`, `small_campaign_timing`) pass on both versions. |
+| Lua 5.1 headroom after the changes | 50/60 upvalues (`soloTests`), 127/200 live locals in the main chunk, 131/250 registers |
 
 **Not verified here:**
 
