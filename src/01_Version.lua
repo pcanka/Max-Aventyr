@@ -1,1 +1,1 @@
-local VERSION = '1.12.9'
+local VERSION = '1.12.10'

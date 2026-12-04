@@ -240,7 +240,7 @@ end
 
 S.version_and_dialogue=function()
  login()
- check('release version 1.12.9 is set',function() assert(VERSION=='1.12.9') end)
+ check('release version 1.12.10 is set',function() assert(VERSION=='1.12.10') end)
  check('Max authored death and general dialogue is exact',function()
   assert(flaskLines.warriorDeath[1]=='Men snälla Max - Hur Svårt ska det vara?')
   assert(flaskLines.warriorDeath[2]=='Jag trodde mer om dig')
@@ -251,10 +251,51 @@ S.version_and_dialogue=function()
  end)
  STUB.fire('CHAT_MSG_ADDON',PREFIX,'V119:1.12.8','PARTY','Roffel')
  check('version mismatch blocks sync',function() assert(not syncVersionOK and syncPeerVersion=='1.12.8') end)
- STUB.fire('CHAT_MSG_ADDON',PREFIX,'V119:1.12.9','PARTY','Roffel')
- check('matching version enables sync',function() assert(syncVersionOK and syncPeerVersion=='1.12.9') end)
+ STUB.fire('CHAT_MSG_ADDON',PREFIX,'V119:1.12.10','PARTY','Roffel')
+ check('matching version enables sync',function() assert(syncVersionOK and syncPeerVersion=='1.12.10') end)
  STUB.fire('GROUP_ROSTER_UPDATE')
  check('roster change resets negotiated compatibility',function() assert(syncVersionOK==false) end)
 end
+-- LAN hotfix: exact full-name UnitFullName results must work for both peers.
+S.forever_full_names=function()
+ login()
+ check('split names remain valid',function() assert(identity('player')=='Drazzo' and identity('party1')=='Roffel') end)
+ check('full-name Drazzo and Roffel are accepted',function()
+  STUB.units.player.first='Drazzo Oathkeeper'; STUB.units.player.last=nil
+  STUB.units.party1.first='Roffel Toffel'; STUB.units.party1.last=nil
+  assert(identity('player')=='Drazzo' and identity('party1')=='Roffel')
+  assert(peerUnit()=='party1' and partyChatAllowed())
+ end)
+ check('addon sender short name and realm suffix are accepted',function()
+  assert(senderClass('Roffel')=='WARRIOR')
+  assert(senderClass('Roffel Toffel')=='WARRIOR')
+  assert(senderClass('Roffel-Forever')=='WARRIOR')
+  assert(not senderClass('Roffelicious') and not senderClass('Stranger'))
+ end)
+ check('Max as local warrior recognizes Drazzo and accepts host status',function()
+  STUB.units.player={name='Roffel Toffel',first='Roffel Toffel',class='WARRIOR',level=32}
+  STUB.units.party1={name='Drazzo Oathkeeper',first='Drazzo Oathkeeper',class='PALADIN',level=32}
+  assert(identity('player')=='Roffel' and identity('party1')=='Drazzo')
+  assert(peerUnit()=='party1' and partyChatAllowed())
+  assert(senderClass('Drazzo')=='PALADIN' and senderClass('Drazzo Oathkeeper')=='PALADIN')
+  assert(senderClass('Drazzo-Forever')=='PALADIN')
+  assert(not active())
+  STUB.fire('CHAT_MSG_ADDON',PREFIX,'V119:1.12.10','PARTY','Drazzo')
+  STUB.fire('CHAT_MSG_ADDON',PREFIX,'P17:1:0','PARTY','Drazzo')
+  assert(receivedHost and active())
+  SlashCmdList.BROTHERHOOD('flaskan')
+  local found=false
+  for _,m in ipairs(STUB.sent) do if m=='F16:R:general:1' then found=true end end
+  for _,m in ipairs(sendPending) do if m=='F16:R:general:1' then found=true end end
+  assert(found,'Max manual taunt request missing')
+ end)
+ check('spoofed names and wrong classes fail closed',function()
+  assert(not identityFromNames('Roffelicious Toffel','Roffelicious Toffel',nil,'WARRIOR'))
+  assert(not identityFromNames('Roffel Toffel','Roffel Toffel',nil,'PALADIN'))
+  assert(not identityFromNames('Drazzo Oathkeeper','Drazzo Oathkeeper',nil,'WARRIOR'))
+  assert(not identityFromNames('Roffel Toffel','Roffel Toffel Jr',nil,'WARRIOR'))
+ end)
+end
+
 S[STUB.scenario]()
 STUB.report()

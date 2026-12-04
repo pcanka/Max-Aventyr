@@ -47,7 +47,7 @@ NEWER_THAN_51 = [
 # Lua 5.1 compiler limits (luaconf.h / lparser.c) and the margin that triggers a warning.
 LIMITS = {'upvalues': (60, 55), 'locals': (200, 180), 'slots': (250, 230)}
 
-SCENARIOS = ['version_and_dialogue', 'normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'fault_rate_limit',
+SCENARIOS = ['forever_full_names', 'version_and_dialogue', 'normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'fault_rate_limit',
              'partial_ui_build', 'small_campaign_timing', 'throttle_budget', 'throttle_retry', 'throttle_jitter',
              'send_results', 'send_queue_edges']
 
