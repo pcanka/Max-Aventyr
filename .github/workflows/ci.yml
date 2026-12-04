@@ -25,15 +25,25 @@ jobs:
         run: |
           LUA=lua5.1 LUAC=luac5.1 python3 tests/run_solo_tests.py
           LUA=lua5.1 LUAC=luac5.1 python3 tests/test_stability.py
+      - name: Read and validate addon version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n "s/^local VERSION = '\([^']*\)'$/\1/p" src/01_Version.lua)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for toc in Brotherhood.toc Brotherhood_Camelot.toc; do
+            grep -Fxq "## Version: $VERSION" "$toc"
+          done
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Create addon install archive
         run: |
           mkdir -p dist/Brotherhood
           cp Core.lua Brotherhood.toc Brotherhood_Camelot.toc README.md dist/Brotherhood/
           cd dist
-          zip -qr Brotherhood-v1.12.9.zip Brotherhood
+          zip -qr "Brotherhood-v$VERSION.zip" Brotherhood
       - name: Attach build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Brotherhood-v1.12.9
-          path: dist/Brotherhood-v1.12.9.zip
+          name: Brotherhood-v${{ env.VERSION }}
+          path: dist/Brotherhood-v${{ env.VERSION }}.zip
           if-no-files-found: error

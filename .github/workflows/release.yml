@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Exact addon version to publish (example: 1.12.8)"
+        description: "Exact addon version to publish (example: 1.12.9)"
         required: true
         type: string
 
@@ -54,7 +54,7 @@ jobs:
             echo "::error::Approved release must point at current public main. Re-review source."; exit 1
           fi
           if [[ ! "$REQUESTED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Version must look like 1.12.8"; exit 1
+            echo "::error::Version must look like 1.12.9"; exit 1
           fi
           VERSION="$(sed -n "s/^local VERSION = '\([^']*\)'$/\1/p" src/01_Version.lua)"
           if [[ "$VERSION" != "$REQUESTED" ]]; then
