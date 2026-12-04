@@ -1,4 +1,4 @@
-local VERSION = '1.12.9'
+local VERSION = '1.12.10'
 local missions = {
  {'fri_arathi',1,'Arathi Highlands','10 quests / Stromgarde',100,32},
  {'fri_dalaran',1,'City of Dalaran','Clear dungeon',250,32},
@@ -92,12 +92,19 @@ flaskLines.warrior[#flaskLines.warrior+1]="Tro inte att det du känner nu kommer
 local flaskBags, flaskLast = {}, {}
 local flaskElapsed, flaskNext, flaskCooldown = 0, math.random(720,1500), 0
 local solo
--- Forever: UnitName("player") = "Drazzo Oathkeeper" while
--- UnitFullName("player") returns "Drazzo", "Oathkeeper".
+-- Forever clients expose two observed UnitFullName formats:
+-- ("Roffel", "Toffel") or ("Roffel Toffel", nil).
+-- Only exact known full names with their expected classes are trusted.
 local function identityFromNames(display,first,last,cl)
  if not safe(display) or not safe(first) or not safe(last) or not safe(cl) then return end
- local expected=(first=='Drazzo' and cl=='PALADIN') and 'Drazzo' or ((first=='Roffel' and cl=='WARRIOR') and 'Roffel' or nil)
- if expected and (display==first or (type(last)=='string' and last~='' and display==first..' '..last)) then return expected,cl end
+ local nickname,surname
+ if cl=='PALADIN' then nickname,surname='Drazzo','Oathkeeper'
+ elseif cl=='WARRIOR' then nickname,surname='Roffel','Toffel'
+ else return end
+ local full=nickname..' '..surname
+ if display~=nickname and display~=full then return end
+ if first==nickname and (display==nickname or (display==full and last==surname)) then return nickname,cl end
+ if display==full and first==full and (last==nil or last=='') then return nickname,cl end
 end
 local function identity(unit)
  if solo then if unit=='player' then return solo.player,solo.player=='Drazzo' and 'PALADIN' or 'WARRIOR' elseif unit=='party1' then return solo.player=='Drazzo' and 'Roffel' or 'Drazzo',solo.player=='Drazzo' and 'WARRIOR' or 'PALADIN' end; return end
@@ -105,18 +112,20 @@ local function identity(unit)
  local display=UnitName(unit); local first,last=UnitFullName(unit); local _,cl=UnitClass(unit)
  return identityFromNames(display,first,last,cl)
 end
--- Match only a verified party member's exact sender forms, never a prefix.
+-- Match only exact sender forms of the verified peer; never a name prefix.
+-- Some clients send just the nickname even though UnitFullName returns full name.
 local function senderMatchesUnit(sender,unit)
- if type(sender)~='string' or not identity(unit) then return false end
+ if type(sender)~='string' then return false end
+ local nickname=identity(unit); if not nickname then return false end
  local display=UnitName(unit); local first,last=UnitFullName(unit)
  if not safe(display) or not safe(first) or not safe(last) then return false end
- if sender==first or sender==display then return true end
- if type(last)=='string' and last~='' and (sender==first..'-'..last or sender==display..'-'..last) then return true end
+ if sender==nickname or sender==display then return true end
+ if type(last)=='string' and last~='' and sender==nickname..'-'..last then return true end
  if GetRealmName then
   local realm=GetRealmName()
   if safe(realm) and type(realm)=='string' and realm~='' then
    realm=realm:gsub(' ','')
-   if sender==first..'-'..realm or sender==display..'-'..realm then return true end
+   if sender==nickname..'-'..realm or sender==display..'-'..realm then return true end
   end
  end
  return false
