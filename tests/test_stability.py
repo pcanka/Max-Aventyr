@@ -48,7 +48,7 @@ NEWER_THAN_51 = [
 LIMITS = {'upvalues': (60, 55), 'locals': (200, 180), 'slots': (250, 230)}
 
 SCENARIOS = ['forever_full_names', 'version_and_dialogue', 'normal_session', 'heartbeat_fault', 'corrupt_saved_value', 'flaskan_timer_fault', 'fault_rate_limit',
-             'partial_ui_build', 'small_campaign_timing', 'throttle_budget', 'throttle_retry', 'throttle_jitter',
+             'partial_ui_build', 'throttle_retry', 'throttle_jitter',
              'send_results', 'send_queue_edges']
 
 results: list[tuple[str, str, str]] = []

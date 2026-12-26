@@ -12,14 +12,3 @@ lunch={"The midday stew is ready. Find a safe spot and have something to eat.","
 dinner={"The roast is ready and the lanterns are lit. Supper awaits.","Set aside the swords for a meal when ye can, friends.","I've kept a warm supper by the hearth. Azeroth can wait a little."},
 }
 local jokeBags, lastJoke = {}, {}
-local function pickJoke(kind)
- local pool=tavernLines[kind]; local bag=jokeBags[kind]
- if not bag or #bag==0 then
-  bag={}; for i=1,#pool do bag[i]=i end; jokeBags[kind]=bag
- end
- local i=math.random(#bag)
- -- Avoid repeating the same opening word where alternatives remain.
- local previous=pool[lastJoke[kind] or 0]; if previous then local opening=previous:match("^%S+"); for offset=0,#bag-1 do local candidate=(i+offset-1)%#bag+1; if pool[bag[candidate]]:match("^%S+")~=opening then i=candidate; break end end end
- if #bag>1 and bag[i]==lastJoke[kind] then i=i%#bag+1 end
- local index=table.remove(bag,i); lastJoke[kind]=index; return pool[index]
-end

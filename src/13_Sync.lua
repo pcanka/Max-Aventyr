@@ -1,42 +1,66 @@
-local snapshotKey, snapshotQueue, snapshotAck, snapshotSerial = nil,{},nil,0
-local incoming
-local lastAppliedSerial=0
-local function snapshot()
- local lines={}
- for _,m in ipairs(missions) do lines[#lines+1]=table.concat({m[1],m[2],m[6],db.done[m[1]] and 1 or 0,db.skipped[m[1]] and 1 or 0,(db.route[m[1]] or (m[1]:match('^extra') and missionKind(m)=='quest')) and 1 or 0,m[3]},'|') end
- local mask=0; for i=1,3 do if not dayEnabled(i) then mask=mask+2^(i-1) end end; mask=math.floor(mask); return lines,table.concat(lines,'\n')..':'..mask,mask
-end
+-- Partner exchange. Everything here is optional extra: counting, remarks and the
+-- goal list all work without it. Only my chosen partner, alone with me in a
+-- party of two, is ever listened to.
 send=function()
- if not IsInGroup() or IsInRaid() or not partyChatAllowed() then return end
+ if not partyChatAllowed() then return end
  flaskSend('V119:'..VERSION)
  if not syncVersionOK and not solo then return end
- if flaskHost() then
-  flaskSend('P17:'..(db.active and '1' or '0')..':'..(db.partyHumor and '1' or '0'))
-  local lines,key,mask=snapshot()
-  if key~=snapshotKey or (#snapshotQueue==0 and snapshotAck~=snapshotSerial) then
-   snapshotKey=key; snapshotSerial=snapshotSerial+1; snapshotQueue={'B191|'..snapshotSerial..'|'..#lines..'|'..mask}
-   for i,line in ipairs(lines) do snapshotQueue[#snapshotQueue+1]='R191|'..snapshotSerial..'|'..i..'|'..line end
-   snapshotQueue[#snapshotQueue+1]='E191|'..snapshotSerial
-  end
- else flaskSend('P17:Q') end
- flaskSend(table.concat({'1',level(),db.deaths,db.quests,db.bosses,score(),db.runs},':'))
+ flaskSend(table.concat({'1',level(),db.deaths,db.quests,db.bosses,db.goalsDone,db.runs},':'))
 end
-local trustedClass=senderClass
-local function receiveSnapshot(m,sender)
- local cl=trustedClass(sender)
- local ack=tonumber(m:match('^A191|(%d+)$')); if ack then if flaskHost() and cl=='WARRIOR' and ack==snapshotSerial then snapshotAck=ack end; return end
- if flaskHost() or cl~='PALADIN' then return end
- local id,n,mask=m:match('^B191|(%d+)|(%d+)|([0-7])$'); if not id then id,n=m:match('^B191|(%d+)|(%d+)$') end; if id then n=tonumber(n); local serial=tonumber(id); if n>=11 and n<=41 and serial>lastAppliedSerial and (not incoming or serial>=tonumber(incoming.id)) then incoming={id=id,n=n,rows={},mask=tonumber(mask) or 0,age=0} end; return end
- local rid,ix,line=m:match('^R191|(%d+)|(%d+)|(.+)$'); if rid then ix=tonumber(ix); if incoming and incoming.id==rid and ix>=1 and ix<=incoming.n then incoming.rows[ix]=line end; return end
- local eid=m:match('^E191|(%d+)$'); if not incoming or eid~=incoming.id then return end
- local route,extra,done,skipped={},{},{},{}
- for i=1,incoming.n do
-  local row=incoming.rows[i]; if not row then return end
-  local k,d,l,a,b,r,name=row:match('^([%w_]+)|(%d)|(%d+)|([01])|([01])|([01])|(.+)$'); d,l=tonumber(d),tonumber(l)
-  if not k or not validName(name) or d<1 or d>3 or l<1 or l>60 then return end
-  if i<=#baseMissions then local base=baseMissions[i]; if k~=base[1] or d~=base[2] then return end; if r=='1' then route[k]={name=name,level=l,desc=missionKind(base)=='dungeon' and 'Clear dungeon' or 'Complete quests'} end
-  else if k~='extra'..(i-#baseMissions) then return end; extra[#extra+1]={name=name,day=d,level=l,kind=r=='1' and 'quest' or 'dungeon'} end
-  done[k]=a=='1' or nil; skipped[k]=b=='1' or nil
+update=function() achievements(); refresh() end
+local function setActive(value)
+ local first=value and not db.startLevel
+ db.active=value and true or false
+ if value then db.localPause=false; db.startLevel=db.startLevel or level(); if first then innkeeper('welcome',false) end end
+ update()
+end
+local function knownLine(pools,line) for _,pool in pairs(pools) do for _,text in ipairs(pool) do if text==line then return true end end end; return false end
+-- Handle one addon message from the group. `sender` is checked before anything else.
+local function receiveAddon(m,sender)
+ if not fromPartner(sender) then return end
+ local v=m:match('^V119:(%d+%.%d+%.%d+)$')
+ if v then
+  local prev=syncVersionOK
+  syncPeerVersion=v; syncVersionOK=v==VERSION
+  if not syncVersionOK and not syncWarned then syncWarned=true; msg('Version mismatch: '..VERSION..' vs '..v..'. Duo features paused.') end
+  if syncVersionOK and not prev then send() end
+  return
  end
- db.disabledDays={}; for i=1,3 do if math.floor(incoming.mask/2^(i-1))%2==1 then db.disabledDays[i]=true end end; db.route,db.extra,db.done,db.skipped=route,extra,done,skipped; lastAppliedSerial=tonumber(eid); rebuildMissions(); achievements(); refresh(); flaskSend('A191|'..eid); incoming=nil
+ if not syncVersionOK then return end
+ -- The lead's shared remark, shown on both screens.
+ local kind,n=m:match('^F193:Party:(%a+):(%d+)$')
+ if kind then if not isLead() and kind=='general' then privateLine('Party',kind,tonumber(n)) end; return end
+ -- The lead's innkeeper line, delivered locally because party chat is off.
+ local who,screen,line=m:match('^H16:([%a ]+):([01]):(.+)$')
+ if who then
+  if not isLead() and (who=='Innkeeper' or who=='Bromli Hearthbrew') and knownLine(tavernLines,line) then db.innLast=line; localLine(who,line,screen=='1') end
+  return
+ end
+ local latest=m:match('^IL111:(.+)$')
+ if latest then if not isLead() and knownLine(tavernLines,latest) then db.innLast=latest end; return end
+ -- The partner's death, dungeon or level-up, for the lead's innkeeper to comment on.
+ local ik=m:match('^I16:R:(%a+)$')
+ if ik then if isLead() and active() and (ik=='death' or ik=='run' or ik=='level') then innkeeper(ik,false) end; return end
+ local l,d,q,b,goals,r=m:match('^1:(%d+):(%d+):(%d+):(%d+):(%d+):(%d+)$')
+ if not l then return end
+ l,d,q,b,goals,r=tonumber(l),tonumber(d),tonumber(q),tonumber(b),tonumber(goals),tonumber(r)
+ if l>100 or goals>10000 or d>100000 or q>100000 or b>100000 or r>100000 then return end
+ local u=peerUnit(); local name=u and identity(u) or partnerName()
+ partner={name=name,level=l,deaths=d,quests=q,bosses=b,goals=goals,runs=r}; achievements(); refresh()
+end
+-- /bh partner <name> | max | none. Only the first name matters; the match ignores case and surnames.
+local function setPartner(text)
+ text=(text or ''):match('^%s*(.-)%s*$'); local k=text:lower()
+ if k=='' then msg('Partner: '..(partnerLabel() or 'none (solo mode)')..'. Use /bh partner <name>, /bh partner max or /bh partner none.'); return end
+ if k=='max' or k=='roffel' then db.partner=nil
+ elseif k=='none' or k=='solo' or k=='off' then db.partner={off=true}
+ else
+  local name=text:match('^[^%s%-|]+')
+  if not name or #name>24 or not validName(name) then msg('Enter a single character name, for example /bh partner Bob'); return end
+  db.partner={name=name:sub(1,1):upper()..name:sub(2)}
+ end
+ partner=nil; syncVersionOK=false; syncPeerVersion=nil; syncWarned=false; sendPending={}
+ msg('Partner: '..(partnerLabel() or 'none (solo mode)'))
+ if partyChatAllowed() then flaskSend('V119:'..VERSION) end
+ update()
 end

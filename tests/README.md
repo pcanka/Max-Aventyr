@@ -7,6 +7,7 @@ These scripts are not part of the addon package (CI zips only `Core.lua`, the `.
 | `../test_logic.py` | CI entry point. Runs the built-in solo tests through the Linux `liblua5.4` shared library. Unchanged. |
 | `run_solo_tests.py` | The same built-in solo tests with the same harness, run through a Lua executable. Works on Windows and under Lua 5.1. |
 | `test_stability.py` | Lua 5.1 compatibility guards and fault-containment scenarios (see below). |
+| `test_duo.py` | Two-client simulation: each client is its own Lua process (`duo_driver.lua`), the script relays addon messages. Covers every Forever name/sender format (Flaskan must reach both players), solo play, `/bh partner`, a third player, version mismatch and migration of a v1.12.x save. |
 
 ```bash
 # Point LUA at a Lua 5.1 interpreter (LUAC is found next to it, or set it too)
@@ -14,6 +15,7 @@ export LUA=/path/to/lua5.1           # Windows (Git Bash): LUA="C:/path/to/lua5.
 python build.py --check
 python tests/run_solo_tests.py
 python tests/test_stability.py
+python tests/test_duo.py
 ```
 
 Both scripts accept `--core PATH` to test another `Core.lua` (for example an older build, to confirm that a new test actually catches the old defect).

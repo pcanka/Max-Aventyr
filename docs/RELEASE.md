@@ -1,13 +1,20 @@
-# Max Äventyr v1.12.10 – LAN Party Identity Hotfix
+# Max Äventyr v1.13.0 – Daily Adventurer
 
-**Current public testing prerelease. Both players must install v1.12.10.**
+**Testing prerelease. For duo features both players must install v1.13.0.**
 
-This hotfix addresses a real Forever client issue: on Roffel's computer, `UnitName("player")` and the first return value of `UnitFullName("player")` both reported `Roffel Toffel`. Previous code expected `UnitFullName` to return separate `Roffel` and `Toffel` values, so party recognition failed and campaign sync and Flaskan manual requests did not work on Max's client.
+## What changed
 
-Both exact known full-name and split-name forms now work for Drazzo (Paladin) and Roffel (Warrior), with strict class checks and safe sender matching. New Lua 5.1 regression test reproduces observed name forms, validates the host-status handshake and confirms Max's `Taunt me, Flaskan` request is emitted.
+- **Flaskan fix.** Flaskan lines used to reach Roffel only as addon messages, and Roffel's client showed them only once a strict name/class match and a host handshake had succeeded. With some Forever name formats that never happened, so every remark appeared only for Drazzo. Now every client picks and shows its own Flaskan remarks locally. Only the "lead" client (alphabetically first name) occasionally sends one shared remark to the party. Sender names are matched tolerantly (`Roffel`, `Roffel Toffel`, `Roffel-Forever`, ...). Unrecognised senders are logged as `SENDER ...` lines under Settings → Diagnostics.
+- **Daily play instead of a weekend.** The Friday–Sunday campaign is replaced by an **Adventure list** of your own goals (quests, dungeons, zones) with *Open* and *Completed* views. Goal suggestions come from your level. Finishing a dungeon boss completes a matching dungeon goal. No host/warrior roles remain; the addon is active from the first start.
+- **Works solo.** Without a partner every remark is a local line and nothing is sent. New singular Flaskan lines are used when playing alone.
+- **Selectable partner.** Max (Roffel) is the default. `/bh partner <name>` picks another character, `/bh partner none` turns duo features off, `/bh partner max` restores the default. Duo features (party chat humor, shared remarks, partner stats) need a party of exactly two with the chosen partner. Lines that name Max are only shown when Roffel is the partner.
+- **Old data.** On first start the old LAN campaign is archived under *History*. Statistics, deaths, quests, achievements and settings are kept. Old tables stay in the save file for rollback.
+- **Removed.** Campaign snapshot sync, host/warrior roles and the day toggles.
 
-The campaign save format and data, dialogues, achievements, and mission logic are unchanged. v1.12.9's sync hardening is retained. Live two-client testing is still required.
+## Commands
 
-**Install:** Close both WoW clients, back up `WTF`, and replace `Interface/AddOns/Brotherhood` on BOTH computers using `Brotherhood-v1.12.10.zip`. Keep the folder named `Brotherhood`. **Do not reset or delete SavedVariables**. Never mix v1.12.9 and v1.12.10.
+`/bh goals`, `/bh goal add quest|dungeon <name> [level]`, `/bh goal done|remove <n>`, `/bh partner [name|max|none]`, `/bh pause` / `/bh start`, plus the existing `help status sync flaskan joke tavern complete meals reset confirm undo`.
 
-After joining a party containing only Drazzo and Roffel, run `/reload`, then `/bh sync` on both clients. In Settings → Diagnostics confirm `Party chat allowed: true`, `Peer addon version: 1.12.10`, `Version compatible: true`. After Drazzo starts the campaign, Roffel should show `Host status received: true` and `Active: true`. Test `/bh flaskan` on Roffel.
+## Verification
+
+Offline tests: built-in solo tests, Lua 5.1 stability scenarios and a two-client simulation in 25 name/sender format combinations all pass. **Not yet verified in the live game**: two real clients, real boss events. After installing, enable `/console scriptErrors 1`, `/reload`, run Settings → Diagnostics → Solo tests, and send the Diagnostics text if a `SENDER` line shows an unexpected format.

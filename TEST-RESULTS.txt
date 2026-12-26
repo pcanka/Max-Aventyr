@@ -1,0 +1,25 @@
+v1.13.0 offline test output (2026-12-26); Lua 5.1 via lupa, luac checks skipped
+SOLO TEST MODE - simulated characters
+PASS Any character is "me"; the default partner is Roffel the Warrior
+PASS Chosen partner replaces the default; none turns duo features off
+PASS Sender names in any format: partner, self, or a stranger
+PASS The lead is the same on both sides
+PASS Goals: add, duplicate, done counter, remove, suggestions
+PASS Remarks name only people who may see them
+PASS Flaskan wording: singular alone, plural in a duo, class pools kept
+PASS Flaskan addresses and protected lines
+PASS Flaskan theme-aware rotation and bounded history
+PASS Personal Flaskan remarks never touch the network; shared ones come from the lead
+PASS Alone, every remark and innkeeper line is local
+PASS Privacy: party chat only in a duo; a third player blocks it
+PASS Partner stats and messages need a matching version
+PASS Bartender: cooldown, relay from the partner, manual lines
+PASS Bartender phrase diversity and name filter
+PASS Meal validation and daily deduplication
+PASS Dungeon completion: counted once, completes a matching goal
+PASS Final encounter matching and prompt
+PASS Popup runs for any player; stale answers are ignored
+Live network, disk persistence and real events: NOT TESTED
+PASS: built-in solo tests
+63 checks: 0 failed, 2 skipped, 0 warnings
+30 checks: 0 failed
