@@ -1,0 +1,7 @@
+# Brotherhood 1.12.0 – The Adventurer's Companion
+
+- 82 individually authored English Bromli lines (40 general, 8 ale, 6 each water/rest/death/run/level, 4 welcome, 3 each lunch/dinner). Old dialogue bags reset on migration; campaign and counters retained. Shuffle bag avoids identical opening words when possible.
+- Drazzo can toggle campaign days in Settings or `/bh day 1`, `2`, `3`. Disabled days excluded from numerator and denominator; completion retained. Day mask travels with atomic snapshot. Both clients must upgrade.
+- Meal reminders opt-in via Settings or `/bh meals on`; `/bh meals off` disables. Defaults 12:30 and 18:00; `/bh meal lunch 12:30` and `/bh meal dinner 18:00` configure local clock. Once per date per meal, 15-minute delivery window, subject to cooldown, privacy and combat. No catch-up outside window.
+- Boss event in party instance offers chat hint `/bh complete`; Statistics +runs also works. LFG completion uses same counter function. Dedup per observed instance visit, with 120-second cross-source guard outside instance. No automatic final-boss identification. Same instance re-entry can reset guard; multiple runs in same visit require leaving instance. Counts remain per character. Actual event support and instance identity in Forever not verified.
+- 18 simulated regression tests. No live client/UI or disk persistence verification. No guarantee of zero regressions. Back up WTF and install same version on both clients.

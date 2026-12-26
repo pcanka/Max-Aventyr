@@ -33,7 +33,6 @@ verification: the real two-client behaviour in Forever must be checked in the ga
 
 ## Workflow
 - Develop on a branch, open a PR, wait for green CI. Never push to `main`.
-- Private `pcanka/Brotherhood` is the development repo; `pcanka/Max-Aventyr` is the reviewed public copy that builds releases
-  (`docs/PUBLISHING.md`). A release (`release/vX.Y.Z` in the public repo) needs the owner's explicit approval.
-- Update `docs/RELEASE.md` and `docs/releases/RELEASE-X.Y.Z.md`, README and `docs/LIVE-TEST.md` with each version (CHANGELOG and BUGFIXES live in the private repo).
+- One repository: `pcanka/Max-Aventyr` (the former private `pcanka/Brotherhood` is archived). A release (`release/vX.Y.Z`) needs the owner's explicit approval (`docs/PUBLISHING.md`).
+- Update `CHANGELOG.md`, `docs/releases/RELEASE-X.Y.Z.md`, `docs/RELEASE.md`, `docs/BUGFIXES.md`, README and `TEST-RESULTS.txt` with each version.
 - One agent per branch; do not work on the same branch from two tools at once.

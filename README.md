@@ -58,7 +58,7 @@ The original regression harness uses the Lua 5.4 shared library; the additional 
 
 **Release status:** v1.13.0 is a testing prerelease. See [release notes](docs/RELEASE.md).
 
-**For maintainers:** The private development repository is separate from this public source mirror. Follow the [publishing guide](docs/PUBLISHING.md): review the public Pull Request and pass CI first; only after explicit release approval create a `release/vX.Y.Z` branch from public `main`. GitHub then verifies the version, reruns tests and packages a Release. `Run workflow` on `main` remains a manual fallback.
+**For maintainers:** Development and releases happen in this repository. See the [publishing guide](docs/PUBLISHING.md), [CHANGELOG](CHANGELOG.md), [bug status](docs/BUGFIXES.md), [live test checklist](docs/LIVE-TEST.md) and [CLAUDE.md](CLAUDE.md) for contributor rules.
 
 ## Licensing and attribution
 
