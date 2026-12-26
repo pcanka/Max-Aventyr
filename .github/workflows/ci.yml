@@ -25,6 +25,7 @@ jobs:
         run: |
           LUA=lua5.1 LUAC=luac5.1 python3 tests/run_solo_tests.py
           LUA=lua5.1 LUAC=luac5.1 python3 tests/test_stability.py
+          LUA=lua5.1 python3 tests/test_duo.py
       - name: Read and validate addon version
         shell: bash
         run: |
