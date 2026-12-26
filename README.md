@@ -1,19 +1,19 @@
 # Max Äventyr
 
-An unofficial World of Warcraft Forever addon for a two-character LAN adventure featuring **Drazzo** (Paladin) and **Roffel** (Warrior).
+An unofficial World of Warcraft Forever addon for daily play: a personal adventure list, statistics, achievements and the fictional characters Bromli and Flaskan. Works solo or with a chosen partner (default: **Roffel**, played by Max).
 
-Max Äventyr provides a Friday–Sunday campaign tracker, statistics, achievements, dungeon completion confirmation, an in-game Tavern, and original fictional dialogue from the innkeeper **Bromli Hearthbrew** and the troll rogue **Flaskan**.
+Max Äventyr provides an adventure goal list, statistics, achievements, dungeon completion confirmation, an in-game Tavern, and original fictional dialogue from the innkeeper **Bromli Hearthbrew** and the troll rogue **Flaskan**.
 
-**Current release: v1.12.10 (testing prerelease).** Offline Lua regression tests pass and Drazzo's client has loaded successfully and passed its in-game Solo tests. Two-client synchronization with Roffel and live encounter events have **not** yet been verified. This is a fan-made addon, not affiliated with or endorsed by Blizzard Entertainment or the Forever server team.
+**Current release: v1.13.0 (testing prerelease).** Offline Lua regression tests and a two-client simulation pass. Real two-client play and live encounter events have **not** yet been verified in the game. This is a fan-made addon, not affiliated with or endorsed by Blizzard Entertainment or the Forever server team.
 
 ## Installation
 
 1. Close WoW and **back up the `WTF` directory**, especially the character's `SavedVariables/Brotherhood.lua`.
-2. Download **`Brotherhood-v1.12.10.zip`** from the [published v1.12.10 prerelease](../../releases/tag/v1.12.10). Use the ZIP under **Assets**, not GitHub's **Code → Download ZIP** source archive.
+2. Download **`Brotherhood-v1.13.0.zip`** from the [published v1.13.0 prerelease](../../releases/tag/v1.13.0). Use the ZIP under **Assets**, not GitHub's **Code → Download ZIP** source archive.
 3. Extract the archive so `Interface/AddOns/Brotherhood/Core.lua` and `Interface/AddOns/Brotherhood/Brotherhood.toc` exist. Do **not** create an extra nested `Brotherhood` directory.
 4. Enable **Max Äventyr** in the game's AddOns screen; use `/bh` to open the interface. For a first check, enter `/console scriptErrors 1`, then `/reload`, open **Settings → Diagnostics → Solo tests** and check for failures.
 
-Keep the addon folder named **`Brotherhood`**. This internal identifier is preserved for backward compatibility. **Both players must install v1.12.10**, which now performs an explicit version handshake. Synchronization pauses on version mismatch; older v1.12.8 clients cannot participate in v1.12.10 sync. Flaskan's dialogue indices also require matching content.
+Keep the addon folder named **`Brotherhood`**. This internal identifier is preserved for backward compatibility. **Both players must install v1.13.0** for duo features; alone the addon needs no partner. Duo features pause on version mismatch. Flaskan's dialogue indices also require matching content.
 
 ### Controls
 
@@ -24,20 +24,22 @@ Keep the addon folder named **`Brotherhood`**. This internal identifier is prese
 | `/bh status` / `/bh sync` | View client and synchronization status / request a new exchange |
 | `/bh flaskan` | Request a Flaskan remark |
 | `/bh joke` | Request an innkeeper remark |
-| `/bh complete` | Manually record dungeon completion (host only) |
-| `/bh start` / `/bh pause` | Host-controlled campaign state |
-| `/bh reset confirm` | Reset local campaign data; back up SavedVariables first |
+| `/bh complete` | Manually record a dungeon completion |
+| `/bh goals` | List goals; `/bh goal add quest\|dungeon <name> [level]`, `/bh goal done\|remove <n>` |
+| `/bh partner [name\|max\|none]` | Choose the play partner (default Roffel/Max) or play without one |
+| `/bh start` / `/bh pause` | Resume / pause tracking on this character |
+| `/bh reset confirm` | Reset local data; back up SavedVariables first |
 
 ## Features and boundaries
 
-- Three selectable LAN days with mission progress, extra objectives and side quests
+- Per-character adventure list (quests, dungeons, zones) with level-based suggestions and a history of the archived LAN campaign
 - Local character statistics and achievements
-- Dungeon completion prompt following a recognized final-boss event, with manual fallback
-- Fictional dialogue and optional real party chat; visible party humor is limited to the intended, verified two-character group
-- Flaskan topic-aware dialogue variation, implemented locally without network APIs or AI services
-- Solo diagnostics that simulate communication without sending actual network messages
+- Dungeon completion prompt after a recognised final-boss event, completing a matching dungeon goal
+- Fictional dialogue; Flaskan and Bromli remarks are generated on each client, so they also work solo
+- Optional real party chat humor, limited to a verified two-person party with the chosen partner
+- Solo diagnostics that simulate communication without sending network messages
 
-**Current limitations:** The addon is hard-coded to the named Drazzo/Roffel duo. Its technical addon-message synchronization now requires a verified two-person party. Real PARTY-channel privacy and version negotiation still require a live two-client test. Real two-client sync, Roffel's identity format and boss events are **not yet live-verified**. The v1.12.10 hotfix accepts both observed Forever full-name and split-name API formats to restore party recognition and Flaskan requests on Roffel's client. It retains v1.12.9's version negotiation, reconnect robustness, message pacing and three Max/Roffel-only lines. Configurable players remain a later idea.
+**Current limitations:** Goal lists are per character (not shared with the partner). Lines naming Max only appear when Roffel is the partner. Real two-client play and boss events are not yet live-verified.
 
 The addon does **not** perform protected combat actions or automate movement. Optional chat features should be used responsibly and in accordance with server policies. Public source visibility is not itself a guarantee of official approval.
 
@@ -54,7 +56,7 @@ LUA=lua5.1 LUAC=luac5.1 python3 tests/test_stability.py
 
 The original regression harness uses the Lua 5.4 shared library; the additional compatibility and stability checks run under Lua 5.1. GitHub Actions runs both and creates the installable ZIP. A successful CI run does not replace testing inside WoW Forever.
 
-**Release status:** [v1.12.10](../../releases/tag/v1.12.10) is the **current testing prerelease**, not a fully two-client-verified stable release. [v1.12.8](../../releases/tag/v1.12.8) remains an archived fallback, not the current release. See [release notes](docs/RELEASE.md) for the current behavior and limitations.
+**Release status:** v1.13.0 is a testing prerelease. See [release notes](docs/RELEASE.md).
 
 **For maintainers:** The private development repository is separate from this public source mirror. Follow the [publishing guide](docs/PUBLISHING.md): review the public Pull Request and pass CI first; only after explicit release approval create a `release/vX.Y.Z` branch from public `main`. GitHub then verifies the version, reruns tests and packages a Release. `Run workflow` on `main` remains a manual fallback.
 

@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Max Äventyr
-## Notes: LAN campaign, challenges and statistics
-## Version: 1.12.10
+## Notes: Daily adventure goals, challenges and statistics - solo or with a partner
+## Version: 1.13.0
 ## SavedVariablesPerCharacter: BrotherhoodDB
 Core.lua
